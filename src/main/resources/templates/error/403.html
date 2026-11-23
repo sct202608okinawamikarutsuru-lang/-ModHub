@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head('403 Forbidden')}"></head>
+<body>
+<header th:replace="~{fragments :: header}"></header>
+<main class="container narrow">
+    <h1>403 Forbidden</h1>
+    <p th:text="${errorMessage} ?: 'このページにアクセスする権限がありません。'">このページにアクセスする権限がありません。</p>
+    <p><a th:href="@{/}" class="btn btn-primary">トップ画面へ戻る</a></p>
+</main>
+<footer th:replace="~{fragments :: footer}"></footer>
+</body>
+</html>

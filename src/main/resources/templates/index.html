@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head('トップ')}"></head>
+<body>
+<header th:replace="~{fragments :: header}"></header>
+<main class="container">
+    <h1>MOD一覧</h1>
+
+    <div th:if="${param.logout}" class="alert alert-info">ログアウトしました。</div>
+
+    <form th:action="@{/}" method="get" class="search-form">
+        <input type="text" name="keyword" th:value="${keyword}" placeholder="タイトルで検索">
+        <select name="versionId">
+            <option value="">すべてのバージョン</option>
+            <option th:each="v : ${versions}" th:value="${v.id}" th:text="${v.name}"
+                    th:selected="${versionId != null and versionId == v.id}"></option>
+        </select>
+        <select name="loaderId">
+            <option value="">すべてのローダー</option>
+            <option th:each="l : ${loaders}" th:value="${l.id}" th:text="${l.name}"
+                    th:selected="${loaderId != null and loaderId == l.id}"></option>
+        </select>
+        <button type="submit" class="btn btn-primary">検索</button>
+    </form>
+
+    <p th:text="${mods.totalElements} + ' 件のMODが見つかりました。'">0 件のMODが見つかりました。</p>
+
+    <div th:if="${mods.empty}" class="empty-message">
+        <p>条件に合うMODがありません。</p>
+    </div>
+
+    <div class="mod-grid">
+        <article class="mod-card" th:each="modItem : ${mods}">
+            <a th:href="@{/mods/{id}(id=${modItem.id})}" class="mod-card-link">
+                <div class="mod-thumb">
+                    <img th:if="${modItem.thumbnailName != null}"
+                         th:src="@{/thumbnails/{name}(name=${modItem.thumbnailName})}" alt="サムネイル">
+                    <div th:unless="${modItem.thumbnailName != null}" class="mod-thumb-placeholder">No Image</div>
+                </div>
+                <div class="mod-card-body">
+                    <h2 th:text="${modItem.title}">MODタイトル</h2>
+                    <p class="mod-meta">
+                        <span th:if="${modItem.version != null}" class="badge" th:text="${modItem.version.name}">1.21</span>
+                        <span th:if="${modItem.loader != null}" class="badge" th:text="${modItem.loader.name}">Forge</span>
+                    </p>
+                    <p class="mod-desc" th:text="${modItem.description}">説明</p>
+                    <p class="mod-author">
+                        投稿者: <span th:text="${modItem.user.username}">user</span> /
+                        <span th:text="${#temporals.format(modItem.createdAt, 'yyyy/MM/dd')}">2026/11/23</span>
+                    </p>
+                </div>
+            </a>
+        </article>
+    </div>
+
+    <nav class="pagination" th:if="${mods.totalPages > 1}">
+        <a th:if="${mods.hasPrevious()}"
+           th:href="@{/(page=${mods.number - 1}, keyword=${keyword}, versionId=${versionId}, loaderId=${loaderId})}"
+           class="btn btn-small">前へ</a>
+        <span th:text="${mods.number + 1} + ' / ' + ${mods.totalPages}">1 / 1</span>
+        <a th:if="${mods.hasNext()}"
+           th:href="@{/(page=${mods.number + 1}, keyword=${keyword}, versionId=${versionId}, loaderId=${loaderId})}"
+           class="btn btn-small">次へ</a>
+    </nav>
+</main>
+<footer th:replace="~{fragments :: footer}"></footer>
+</body>
+</html>

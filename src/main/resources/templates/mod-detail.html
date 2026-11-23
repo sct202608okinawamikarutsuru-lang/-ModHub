@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head(${modItem.title})}"></head>
+<body>
+<header th:replace="~{fragments :: header}"></header>
+<main class="container narrow">
+    <div th:if="${message}" class="alert alert-info" th:text="${message}"></div>
+    <div th:if="${error}" class="alert alert-error" th:text="${error}"></div>
+
+    <h1 th:text="${modItem.title}">MODタイトル</h1>
+
+    <div class="mod-detail-thumb" th:if="${modItem.thumbnailName != null}">
+        <img th:src="@{/thumbnails/{name}(name=${modItem.thumbnailName})}" alt="サムネイル">
+    </div>
+
+    <p class="mod-meta">
+        <span th:if="${modItem.version != null}" class="badge" th:text="${modItem.version.name}">1.21</span>
+        <span th:if="${modItem.loader != null}" class="badge" th:text="${modItem.loader.name}">Forge</span>
+    </p>
+
+    <p class="mod-desc" th:text="${modItem.description}">説明</p>
+
+    <table class="detail-table">
+        <tr><th>投稿者</th><td th:text="${modItem.user.username}">user</td></tr>
+        <tr><th>ファイル名</th><td th:text="${modItem.fileName}">example.jar</td></tr>
+        <tr><th>ファイルサイズ</th><td th:text="${#numbers.formatDecimal(modItem.fileSize / 1024.0, 1, 'COMMA', 1, 'POINT')} + ' KB'">0 KB</td></tr>
+        <tr><th>投稿日</th><td th:text="${#temporals.format(modItem.createdAt, 'yyyy/MM/dd HH:mm')}">2026/11/23</td></tr>
+        <tr th:if="${modItem.updatedAt != null and modItem.updatedAt != modItem.createdAt}">
+            <th>更新日</th><td th:text="${#temporals.format(modItem.updatedAt, 'yyyy/MM/dd HH:mm')}">2026/11/23</td></tr>
+    </table>
+
+    <div class="actions">
+        <a th:href="@{/mods/{id}/download(id=${modItem.id})}" class="btn btn-primary">ダウンロード</a>
+        <a th:if="${isOwner}" th:href="@{/mods/{id}/edit(id=${modItem.id})}" class="btn">編集する</a>
+        <a th:href="@{/}" class="btn">一覧へ戻る</a>
+    </div>
+
+    <section th:if="${isOwner}" class="danger-zone">
+        <h2>削除申請</h2>
+        <div th:if="${hasPendingRequest}" class="alert alert-info">
+            このMODは削除申請中です。管理者の承認をお待ちください。
+        </div>
+        <form th:unless="${hasPendingRequest}" th:action="@{/mods/{id}/delete-request(id=${modItem.id})}" method="post" class="form">
+            <div class="form-group">
+                <label for="reason">削除理由 (任意)</label>
+                <textarea id="reason" name="reason" rows="3"></textarea>
+            </div>
+            <button type="submit" class="btn btn-danger"
+                    onclick="return confirm('削除申請を送信しますか? 管理者の承認後にMODが削除されます。');">削除を申請する</button>
+        </form>
+    </section>
+
+    <section th:if="${isAdmin and pendingRequest != null}" class="admin-zone">
+        <h2>管理者: 削除申請の処理</h2>
+        <p>申請者: <span th:text="${pendingRequest.user.username}"></span></p>
+        <p>削除理由: <span th:text="${pendingRequest.reason}"></span></p>
+        <p>申請日時: <span th:text="${#temporals.format(pendingRequest.requestedAt, 'yyyy/MM/dd HH:mm')}"></span></p>
+        <div class="actions">
+            <form th:action="@{/admin/deletion-requests/{id}/approve(id=${pendingRequest.id})}" method="post">
+                <button type="submit" class="btn btn-danger"
+                        onclick="return confirm('このMODを削除します。よろしいですか?');">承認して削除する</button>
+            </form>
+            <form th:action="@{/admin/deletion-requests/{id}/reject(id=${pendingRequest.id})}" method="post">
+                <button type="submit" class="btn">却下する</button>
+            </form>
+        </div>
+    </section>
+</main>
+<footer th:replace="~{fragments :: footer}"></footer>
+</body>
+</html>

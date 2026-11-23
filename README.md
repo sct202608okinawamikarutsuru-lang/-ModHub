@@ -3,6 +3,9 @@
 マインクラフトのMODを管理・共有するためのWebアプリです。
 ローカル環境で自分のMODを一元管理し、高速に検索できます。
 
+> 注意: このリポジトリはもともと設計文書のみでしたが、ソースコードが加わりました。
+> 設計文書は `docs/`（要件定義書 v2.3、詳細設計書 v2.2、技術スタック一覧 v2.1）を参照してください。
+
 ## 背景と目的
 
 既存の Java Servlet / JSP ベースのシステムを、Spring Boot ベースのモダンなアーキテクチャへ刷新するプロジェクトです。
@@ -44,6 +47,72 @@
 - **バリデーション**: Jakarta Bean Validation（`@Valid`）
 - **ビルドツール**: Maven（`pom.xml` を使用）
 
+## ソースコード
+
+### 前提条件
+
+- Java 21 以上
+- Maven 3.9 以上
+
+### 開発モード（H2 ファイルモード）
+
+```bash
+mvn spring-boot:run
+```
+
+ブラウザで http://localhost:8080 にアクセスしてください。
+H2 はファイルモード（`./data/modhub`）を使用するため、再起動してもデータは消えません。
+
+### 本番モード（MySQL）
+
+```bash
+export DB_URL='jdbc:mysql://localhost:3306/modhub?createDatabaseIfNotExist=true&useSSL=false&serverTimezone=Asia/Tokyo&allowPublicKeyRetrieval=true'
+export DB_USERNAME=modhub
+export DB_PASSWORD=<redacted>
+mvn spring-boot:run -Dspring-boot.run.profiles=prod
+```
+
+jar として実行する場合:
+
+```bash
+mvn clean package
+java -jar target/modhub-1.0.0.jar --spring.profiles.active=prod
+```
+
+### 初期アカウント
+
+起動時に次の管理者アカウントが自動作成されます（初回ログイン後にパスワードを変更してください）。
+
+| ユーザー名 | パスワード | ロール |
+| --- | --- | --- |
+| admin | admin123 | ROLE_ADMIN |
+
+また、MCバージョン（1.20.1 / 1.21 / 1.21.1）とローダー（Forge / Fabric / NeoForge / Quilt）が初期データとして投入されます。
+
+### テスト
+
+```bash
+mvn test          # 単体・結合テスト（Springコンテキスト起動 + 夜間バッチの検証）
+./smoke-test.sh   # 起動中のアプリに対する curl によるスモークテスト（全23項目）
+```
+
+### 検証結果（2026-11-23）
+
+- `mvn compile` / `mvn test`（3件）/ `mvn package`（実行可能 jar `target/modhub-1.0.0.jar`）成功。
+- `mvn spring-boot:run` および `java -jar target/modhub-1.0.0.jar` での起動を確認。
+- スモークテスト 23項目すべて成功: トップ表示、登録・ログイン、投稿、重複抑止、ダウンロード、他人の編集は403、削除申請→管理者承認→404、削除申請→管理者却下→MOD残存。
+- 追加検証: キーワード検索・バージョン/ローダー絞り込み・ページネーション、所有者編集、マスターデータ追加、サムネイル投稿・配信、レートリミット（10件成功・11件目で制限メッセージ）を確認。
+- 未検証: 本番 MySQL プロファイル（この環境に MySQL がないため。`application-prod.properties` の内容は設計書どおり）、深夜2時の定期バッチの実時刻実行（バッチ本体の2メソッドはテストで検証済み）。
+
+### 実装メモ（設計書との差分）
+
+- `Mod` エンティティに `file_hash` カラム（SHA-256、64文字）を追加しました。要件定義書 3.2 の「ハッシュ計算による重複抑止」を実現するためです。
+- 投稿時のトランザクション境界は `TransactionTemplate` で実装しています。DB保存は短いトランザクションで行い、ファイル移動はその外で行います。
+- 削除申請の承認では、実ファイルの削除をトランザクションのコミット成功後（`afterCommit`）に行っています。
+- Thymeleaf の変数名に `mod` は使えません（SpEL の剰余演算子 `mod` と衝突するため、テンプレートのパース時にエラーになります）。そのため画面側の変数名は `modItem` にしています。
+- `@PreAuthorize` の所有権チェック失敗は `AccessDeniedException` として投げられるため、`GlobalExceptionHandler` に専用ハンドラを追加し、403画面を返します。
+- 投稿フォームのグローバルエラー表示（`#fields.globalErrors()`）は `th:object` を持つ `<form>` の内側に置く必要があります。
+
 ## セキュリティ
 
 - 保存ファイル名はシステム採番のUUIDのみを使用し、ディレクトリトラバーサルを防ぎます。
@@ -75,6 +144,13 @@
 ```
 .
 ├── README.md
+├── pom.xml
+├── smoke-test.sh
+├── .gitignore
+├── src/
+│   ├── main/java/com/modhub/   # アプリケーションコード
+│   ├── main/resources/         # 設定・Thymeleaf画面・CSS
+│   └── test/                   # テスト
 ├── 画面遷移図.png
 ├── 投稿フロー.png
 ├── 削除申請フロー.png
@@ -84,5 +160,4 @@
     └── tech-stack.md     # 技術スタック一覧 (v2.1)
 ```
 
-> 注意: このリポジトリには現在、設計文書のみが含まれています。ソースコードはまだ含まれていません。
-> フローチャートPNG3枚は v2.1 時点のフロー表示のままであり、v2.2 の変更（投稿時の補償処理、削除申請の状態定義と却下経路）は反映されていません。図の書き直しは後日行います。
+> 注意: フローチャートPNG3枚は v2.1 時点のフロー表示のままであり、v2.2 の変更（投稿時の補償処理、削除申請の状態定義と却下経路）は反映されていません。図の書き直しは後日行います。

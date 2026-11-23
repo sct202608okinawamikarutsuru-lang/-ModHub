@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head(${editMode} ? 'MODを編集' : 'MODを投稿')}"></head>
+<body>
+<header th:replace="~{fragments :: header}"></header>
+<main class="container narrow">
+    <h1 th:text="${editMode} ? 'MODを編集' : 'MODを投稿'">MODを投稿</h1>
+
+    <form th:action="${editMode} ? @{/mods/{id}/edit(id=${modItem.id})} : @{/mods}"
+          th:object="${modForm}" method="post" enctype="multipart/form-data" class="form">
+        <div th:if="${#fields.hasGlobalErrors()}" class="alert alert-error">
+            <p th:each="err : ${#fields.globalErrors()}" th:text="${err}"></p>
+        </div>
+        <div class="form-group">
+            <label for="title">タイトル *</label>
+            <input type="text" id="title" th:field="*{title}">
+            <p class="field-error" th:if="${#fields.hasErrors('title')}" th:errors="*{title}"></p>
+        </div>
+        <div class="form-group">
+            <label for="description">説明</label>
+            <textarea id="description" th:field="*{description}" rows="5"></textarea>
+            <p class="field-error" th:if="${#fields.hasErrors('description')}" th:errors="*{description}"></p>
+        </div>
+        <div class="form-group">
+            <label for="versionId">マイクラのバージョン</label>
+            <select id="versionId" th:field="*{versionId}">
+                <option value="">指定しない</option>
+                <option th:each="v : ${versions}" th:value="${v.id}" th:text="${v.name}"></option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="loaderId">ローダー</label>
+            <select id="loaderId" th:field="*{loaderId}">
+                <option value="">指定しない</option>
+                <option th:each="l : ${loaders}" th:value="${l.id}" th:text="${l.name}"></option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="jarFile">MODファイル (.jar、最大50MB) <span th:unless="${editMode}">*</span></label>
+            <input type="file" id="jarFile" name="jarFile" accept=".jar" th:required="${!editMode}">
+            <p class="hint" th:if="${editMode}">ファイルを選択しない場合は現在のファイルが維持されます。</p>
+            <p class="hint" th:if="${editMode and modItem != null}">現在のファイル: <span th:text="${modItem.fileName}"></span></p>
+        </div>
+        <div class="form-group">
+            <label for="thumbnailFile">サムネイル (.png / .jpg / .webp、最大5MB)</label>
+            <input type="file" id="thumbnailFile" name="thumbnailFile" accept=".png,.jpg,.jpeg,.webp">
+            <p class="hint" th:if="${editMode}">選択しない場合は現在のサムネイルが維持されます。</p>
+        </div>
+        <button type="submit" class="btn btn-primary" th:text="${editMode} ? '更新する' : '投稿する'">投稿する</button>
+        <a th:href="${editMode} ? @{/mods/{id}(id=${modItem.id})} : @{/}" class="btn">キャンセル</a>
+    </form>
+</main>
+<footer th:replace="~{fragments :: footer}"></footer>
+</body>
+</html>

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head('管理者ダッシュボード')}"></head>
+<body>
+<header th:replace="~{fragments :: header}"></header>
+<main class="container">
+    <h1>管理者ダッシュボード</h1>
+
+    <div th:if="${message}" class="alert alert-info" th:text="${message}"></div>
+    <div th:if="${error}" class="alert alert-error" th:text="${error}"></div>
+
+    <section>
+        <h2>承認待ちの削除申請</h2>
+        <div th:if="${pendingRequests.empty}">
+            <p>承認待ちの削除申請はありません。</p>
+        </div>
+        <table th:unless="${pendingRequests.empty}" class="table">
+            <thead>
+                <tr><th>MOD</th><th>申請者</th><th>削除理由</th><th>申請日時</th><th>操作</th></tr>
+            </thead>
+            <tbody>
+                <tr th:each="req : ${pendingRequests}">
+                    <td><a th:href="@{/mods/{id}(id=${req.mod.id})}" th:text="${req.mod.title}">MOD</a></td>
+                    <td th:text="${req.user.username}">user</td>
+                    <td th:text="${req.reason}">理由</td>
+                    <td th:text="${#temporals.format(req.requestedAt, 'yyyy/MM/dd HH:mm')}">2026/11/23</td>
+                    <td>
+                        <form th:action="@{/admin/deletion-requests/{id}/approve(id=${req.id})}" method="post" class="inline-form">
+                            <button type="submit" class="btn btn-small btn-danger"
+                                    onclick="return confirm('このMODを削除します。よろしいですか?');">承認</button>
+                        </form>
+                        <form th:action="@{/admin/deletion-requests/{id}/reject(id=${req.id})}" method="post" class="inline-form">
+                            <button type="submit" class="btn btn-small">却下</button>
+                        </form>
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+    </section>
+
+    <section>
+        <h2>削除申請の履歴</h2>
+        <div th:if="${allRequests.empty}">
+            <p>削除申請の履歴はありません。</p>
+        </div>
+        <table th:unless="${allRequests.empty}" class="table">
+            <thead>
+                <tr><th>MOD</th><th>申請者</th><th>状態</th><th>申請日時</th><th>処理日時</th></tr>
+            </thead>
+            <tbody>
+                <tr th:each="req : ${allRequests}">
+                    <td th:text="${req.mod != null ? req.mod.title : '(削除済み)'}">MOD</td>
+                    <td th:text="${req.user.username}">user</td>
+                    <td th:text="${req.status}">PENDING</td>
+                    <td th:text="${#temporals.format(req.requestedAt, 'yyyy/MM/dd HH:mm')}">2026/11/23</td>
+                    <td th:text="${req.decidedAt != null ? #temporals.format(req.decidedAt, 'yyyy/MM/dd HH:mm') : '-'}">-</td>
+                </tr>
+            </tbody>
+        </table>
+    </section>
+
+    <section>
+        <h2>マスターデータ管理</h2>
+        <div class="master-forms">
+            <form th:action="@{/admin/masters/version}" method="post" class="form inline-block">
+                <div class="form-group">
+                    <label for="versionName">マイクラのバージョンを追加</label>
+                    <input type="text" id="versionName" name="name" placeholder="例: 1.21.4" required>
+                </div>
+                <button type="submit" class="btn btn-primary">追加</button>
+            </form>
+            <form th:action="@{/admin/masters/loader}" method="post" class="form inline-block">
+                <div class="form-group">
+                    <label for="loaderName">ローダーを追加</label>
+                    <input type="text" id="loaderName" name="name" placeholder="例: Fabric" required>
+                </div>
+                <button type="submit" class="btn btn-primary">追加</button>
+            </form>
+        </div>
+        <h3>登録済みのバージョン</h3>
+        <p>
+            <span th:each="v : ${versions}" class="badge" th:text="${v.name}">1.21</span>
+            <span th:if="${versions.empty}">なし</span>
+        </p>
+        <h3>登録済みのローダー</h3>
+        <p>
+            <span th:each="l : ${loaders}" class="badge" th:text="${l.name}">Forge</span>
+            <span th:if="${loaders.empty}">なし</span>
+        </p>
+    </section>
+</main>
+<footer th:replace="~{fragments :: footer}"></footer>
+</body>
+</html>

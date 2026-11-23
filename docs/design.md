@@ -1,20 +1,25 @@
-# Minecraft MOD Hub 詳細設計書 (v2.1 - Spring Boot 堅牢化版)
+# Minecraft MOD Hub 詳細設計書 (v2.2 - Spring Boot 堅牢化版)
 
 ## 1. 技術スタックとアーキテクチャ
 
-* **バックエンド**: Java, Spring Boot, Spring Web MVC
+* **バックエンド**: Java 21, Spring Boot 3.x, Spring Web MVC
 * **データアクセス**: Spring Data JPA (Hibernate)
 * **セキュリティ**: Spring Security
 * **バッチ処理**: Spring Task (`@EnableScheduling`, `@Scheduled`)
 * **テンプレートエンジン**: Thymeleaf
+* **データベース**: MySQL（本番）/ H2 Database（開発時のみ）
+* **ビルドツール**: Maven (`pom.xml`)
 
 ## 2. データベース設計 (JPA Entity / テーブル構造)
 
-* **User (`users`)**: `id`, `username`, `password`(BCrypt), `role`(ROLE_USER/ROLE_ADMIN)
-* **McVersion (`mc_versions`)**: `id`, `name`
-* **ModLoader (`mod_loaders`)**: `id`, `name`
-* **Mod (`mods`)**: `id`, `user_id`(ManyToOne), `title`, `description`, `version_id`(ManyToOne), `loader_id`(ManyToOne), `file_name`, `stored_file_name`(UUID), `thumbnail_name`(UUID), `file_size`
-* **DeletionRequest (`deletion_requests`)**: `id`, `mod_id`(OneToOne/ManyToOne), `user_id`(ManyToOne), `reason`, `status`
+* **User (`users`)**: `id` BIGINT AUTO_INCREMENT PRIMARY KEY, `username` VARCHAR(50) NOT NULL UNIQUE, `password` VARCHAR(60) NOT NULL (BCryptハッシュ), `role` VARCHAR(20) NOT NULL (ROLE_USER/ROLE_ADMIN), `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+* **McVersion (`mc_versions`)**: `id` BIGINT AUTO_INCREMENT PRIMARY KEY, `name` VARCHAR(50) NOT NULL UNIQUE
+* **ModLoader (`mod_loaders`)**: `id` BIGINT AUTO_INCREMENT PRIMARY KEY, `name` VARCHAR(50) NOT NULL UNIQUE
+* **Mod (`mods`)**: `id` BIGINT AUTO_INCREMENT PRIMARY KEY, `user_id` BIGINT NOT NULL (ManyToOne, FK → `users.id`), `title` VARCHAR(200) NOT NULL, `description` TEXT, `version_id` BIGINT (ManyToOne, FK → `mc_versions.id`), `loader_id` BIGINT (ManyToOne, FK → `mod_loaders.id`), `file_name` VARCHAR(255), `stored_file_name` VARCHAR(255) NOT NULL UNIQUE (UUID), `thumbnail_name` VARCHAR(255) (UUID), `file_size` BIGINT NOT NULL, `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+  * インデックス: `idx_mods_title` (`title`)、 `idx_mods_user` (`user_id`)、 `idx_mods_version_loader` (`version_id`, `loader_id`)
+* **DeletionRequest (`deletion_requests`)**: `id` BIGINT AUTO_INCREMENT PRIMARY KEY, `mod_id` BIGINT NOT NULL (ManyToOne, FK → `mods.id` ON DELETE CASCADE), `user_id` BIGINT NOT NULL (ManyToOne, FK → `users.id`), `reason` TEXT, `status` VARCHAR(20) NOT NULL (`PENDING` / `APPROVED` / `REJECTED`), `requested_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, `decided_at` TIMESTAMP NULL
+  * `status` の値: `PENDING`（申請中）、`APPROVED`（承認済み）、`REJECTED`（却下）。
+  * 外部キー `deletion_requests.mod_id → mods.id ON DELETE CASCADE` により、Mod削除時にその削除申請も一緒に削除される。
 
 ## 3. クラス設計（MVC + バッチ処理）
 
@@ -25,10 +30,33 @@
   * `AdminController`: 管理者機能（`@PreAuthorize("hasRole('ADMIN')")`）
   * `GlobalExceptionHandler`: 全体エラー・404欠損エラーのハンドリング
 * **Service層（トランザクション境界）**
-  * `ModService`: DB保存（`@Transactional`）と、一時ディレクトリを用いたファイル移動ロジック
-  * `AdminService`: 削除承認とDBレコード削除
+  * `ModService`
+    * `create(...)`: DB保存（`@Transactional`）と、一時ディレクトリを用いたファイル移動ロジック。移動失敗時は補償処理としてModのDBレコードを削除し、ログに記録する。
+    * `update(...)`: 自身のMODの編集（所有権チェック付き）。
+    * `requestDeletion(...)`: 削除申請を作成する（`status = PENDING`）。
+    * `findMods(...)`: 絞り込み検索と一覧取得（20件/ページのページネーション）。
+  * `AdminService`
+    * `approveDeletion(...)`: 削除申請の `status` を `APPROVED` に更新してから、Modとその削除申請を一緒に削除する。コミット成功後に `.jar` とサムネイルの実ファイルを削除する（失敗時はログを残し、夜間バッチで回収）。
+    * `rejectDeletion(...)`: 削除申請の `status` を `REJECTED` に更新する。Modは変更しない。
+    * `addMaster(...)`: マイクラのバージョンやローダーの新規追加。
 * **Batch層（新設）**
-  * `FileCleanupScheduler`: `@Scheduled` を用い、DBとファイルシステムを突き合わせて孤児ファイルを削除するジョブ
+  * `FileCleanupScheduler`: `@Scheduled` を用い、毎日深夜に次のジョブを実行する。
+    * `cleanupOrphanFiles()`: DBとファイルシステムを突き合わせて、DBに存在しない実ファイル（孤児ファイル）を削除する。
+    * `cleanupOrphanModRecords()`: 実ファイル（`.jar`・サムネイル）のないModレコードを検知し、ログ付きで削除する。
 * **Repository層**
   * 各種 `JpaRepository` 継承インターフェース
 
+## 4. 処理フロー補足
+
+### 4.1 投稿フロー補足
+* DB保存確定（コミット成功）後の本番ディレクトリへのファイル移動に失敗した場合は、補償処理としてModのDBレコードを削除し、ログに記録する。移動成功時のみ投稿完了とする。
+* 移動失敗で生じる「実ファイルのないModレコード」は、夜間バッチの `cleanupOrphanModRecords()` でも検出・削除する。
+
+### 4.2 削除申請フロー補足
+* 承認時は、削除申請の `status` を `APPROVED` に更新してから、Modとその削除申請を一緒に削除する（`deletion_requests.mod_id` の `ON DELETE CASCADE` による）。
+* 物理削除には `.jar` とサムネイルの両方を含める。削除に失敗したファイルは夜間バッチで回収する。
+* 却下時は、削除申請の `status` を `REJECTED` に更新する。Modは変更せず、ダッシュボードへ戻る。
+
+### 4.3 フローチャートPNGについての注意
+* リポジトリ直下の `画面遷移図.png` / `投稿フロー.png` / `削除申請フロー.png` は v2.1 時点のフロー表示のままであり、v2.2 の変更（投稿時の補償処理、削除申請の `status` 定義と却下経路）は反映されていない。
+* テキストのみのプッシュではPNGを更新できないため、図の書き直しは後日行う。図と本文が食い違う場合は、本文（本設計書および要件定義書 v2.2）を正とする。

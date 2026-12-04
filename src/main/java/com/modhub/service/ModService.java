@@ -71,10 +71,22 @@ public class ModService {
     // 検索・取得
     // ------------------------------------------------------------------
 
-    /** 絞り込み検索と一覧取得 (20件/ページのページネーションは呼び出し側で指定)。 */
+    /**
+     * 絞り込み検索と一覧取得 (20件/ページのページネーションは呼び出し側で指定)。
+     * 条件は指定されたものだけを Specification に積み増す方式で、
+     * 「条件なし = 全件」を自然に表す。キーワードはタイトルへの部分一致で、
+     * 大文字小文字を区別しないよう両辺を小文字化して比較する。
+     *
+     * @param keyword タイトル検索キーワード (null / 空白なら条件なし)
+     * @param versionId MinecraftバージョンID (null なら条件なし)
+     * @param loaderId ModローダーID (null なら条件なし)
+     * @param pageable ページ番号・件数・ソート (呼び出し側が決める)
+     * @return 条件に一致する Mod のページ
+     */
     public Page<Mod> findMods(String keyword, Long versionId, Long loaderId, Pageable pageable) {
         Specification<Mod> spec = Specification.where(null);
         if (keyword != null && !keyword.isBlank()) {
+            // LIKE のワイルドカード % で前後を囲み部分一致にする。前後の空白は除去する
             String kw = "%" + keyword.trim().toLowerCase() + "%";
             spec = spec.and((root, query, cb) ->
                     cb.like(cb.lower(root.get("title")), kw));
@@ -123,10 +135,14 @@ public class ModService {
      * DB保存失敗時はトランザクションがロールバックされ、一時ファイルを削除する。
      */
     public Mod createMod(ModForm form, MultipartFile jarFile, MultipartFile thumbnailFile, User owner) throws IOException {
+        // 軽い検証を先に行い、不正な投稿でハッシュ計算やファイル保存まで進ませない
         validateJarFile(jarFile);
         if (thumbnailFile != null && !thumbnailFile.isEmpty()) {
             validateThumbnailFile(thumbnailFile);
         }
+        // レート制限はファイル処理より前に判定する (制限超過時に無駄なI/Oをしない)。
+        // なお tryAcquire は許可した時点で1件として記録されるため、
+        // この後に重複チェック等で失敗した投稿も件数に数えられる点に注意。
         if (!rateLimiterService.tryAcquire(owner.getUsername())) {
             throw new RateLimitExceededException("投稿は1時間に10件までです。しばらく待ってから再度お試しください。");
         }
@@ -166,6 +182,8 @@ public class ModService {
         }
 
         // 6. コミット成功後に本番ディレクトリへ移動
+        // movedJar / movedThumb は「どこまで移動が済んだか」の記録。
+        // 途中で失敗したとき、移動済みのものだけを補償処理で消すために使う
         List<String> movedJar = new ArrayList<>();
         List<String> movedThumb = new ArrayList<>();
         try {
@@ -219,6 +237,8 @@ public class ModService {
         if (replaceJar) {
             newHash = fileStorageService.computeSha256(jarFile);
             Optional<Mod> dup = modRepository.findByFileHash(newHash);
+            // 重複チェックでは「自分自身」は除外する (同じ .jar での再保存を許すため)。
+            // 投稿時 (createMod) と違い、ここは自分以外の Mod と衝突した場合のみ弾く
             if (dup.isPresent() && !dup.get().getId().equals(modId)) {
                 throw new DuplicateFileException("同じファイルが既に投稿されています。");
             }
@@ -289,7 +309,8 @@ public class ModService {
             throw new FileMoveFailedException("ファイルの保存に失敗しました。しばらく待ってから再度お試しください。", e);
         }
 
-        // 移動成功後に旧ファイルを削除する
+        // 旧ファイルの削除は、新ファイルの移動が全て成功した後にだけ行う。
+        // 先に消すと、移動失敗時に DB が指す旧ファイルまで失われてしまう
         if (replaceJar) {
             fileStorageService.deleteProduction(oldJarName, false);
         }
@@ -321,7 +342,14 @@ public class ModService {
         txTemplate.executeWithoutResult(status -> modRepository.deleteById(modId));
     }
 
-    /** 所有権チェック。自分のMODでなければ例外を送出する。 */
+    /**
+     * 所有権チェック。自分のMODでなければ例外を送出する。
+     * 比較はオブジェクトの同一性ではなくユーザーIDで行う
+     * (取得経路が異なる User インスタンスでも同一ユーザーと判定するため)。
+     * 編集・削除申請など破壊的操作の入口で必ず呼ぶこと。
+     *
+     * @throws SecurityException 所有者でない場合、または所有者情報が欠けている場合
+     */
     public void requireOwner(Mod mod, User user) {
         if (mod.getUser() == null || user == null || !mod.getUser().getId().equals(user.getId())) {
             throw new SecurityException("自分のMODのみ操作できます。");
@@ -367,6 +395,11 @@ public class ModService {
         return mod;
     }
 
+    /**
+     * フォームの入力値を Mod エンティティへ反映する (投稿・編集の共通処理)。
+     * バージョン / ローダーは ID から実エンティティを引き直して紐付ける。
+     * ID が null の場合は紐付けを解除する (「未選択」を表す)。
+     */
     private void applyForm(Mod mod, ModForm form) {
         mod.setTitle(form.getTitle());
         mod.setDescription(form.getDescription());

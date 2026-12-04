@@ -17,6 +17,13 @@ import org.hibernate.annotations.OnDeleteAction;
 
 import java.time.LocalDateTime;
 
+/**
+ * Mod の削除申請を表すエンティティ。
+ *
+ * <p>ユーザーが他者（または自分）の Mod の削除を求める際の申請レコードで、
+ * 管理者が {@link DeletionStatus} を承認／却下することで処理される。
+ * 対象 Mod と申請者はどちらも必須の関連として保持する。</p>
+ */
 @Entity
 @Table(name = "deletion_requests")
 public class DeletionRequest {
@@ -33,21 +40,26 @@ public class DeletionRequest {
     @OnDelete(action = OnDeleteAction.CASCADE)
     private Mod mod;
 
+    /** 申請を行ったユーザー。 */
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
+    /** 申請者が記入した削除理由（任意、長文可）。 */
     @Column(columnDefinition = "TEXT")
     private String reason;
 
+    /** 審査状態。作成時は {@link DeletionStatus#PENDING}、文字列として保存する。 */
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private DeletionStatus status = DeletionStatus.PENDING;
 
+    /** 申請日時（作成時に自動設定され、更新しない）。 */
     @CreationTimestamp
     @Column(name = "requested_at", nullable = false, updatable = false)
     private LocalDateTime requestedAt;
 
+    /** 管理者が承認／却下を判断した日時。未判断の間は {@code null}。 */
     @Column(name = "decided_at")
     private LocalDateTime decidedAt;
 

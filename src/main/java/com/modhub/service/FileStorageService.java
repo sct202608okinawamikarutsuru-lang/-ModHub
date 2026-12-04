@@ -46,6 +46,11 @@ public class FileStorageService {
         this.thumbnailsDir = baseDir.resolve("thumbnails");
     }
 
+    /**
+     * 起動時に保存用ディレクトリ一式を作成する。
+     * 保存処理のたびに存在確認するのではなく、起動時に一度だけ用意することで、
+     * 設定ミス (書き込み不可など) をアプリ起動時点で検出できるようにしている。
+     */
     @PostConstruct
     public void init() throws IOException {
         Files.createDirectories(tmpDir);
@@ -63,25 +68,53 @@ public class FileStorageService {
         return dot >= 0 ? filename.substring(dot).toLowerCase() : "";
     }
 
-    /** 保存用のファイル名を UUID で採番する。 */
+    /**
+     * 保存用のファイル名を UUID で採番する。
+     * ユーザーが付けた元のファイル名を保存名に使わないのは、
+     * 同名衝突の回避に加え、"../" 等を含む名前による
+     * ディレクトリトラバーサルを防ぐため。元の名前は DB 側に別途保持する。
+     *
+     * @param originalFilename 元のファイル名 (拡張子の抽出にのみ使う)
+     * @return "UUID + 小文字化した拡張子" の保存名
+     */
     public String generateStoredName(String originalFilename) {
         return UUID.randomUUID() + extensionOf(originalFilename);
     }
 
-    /** アップロードされたファイルの SHA-256 ハッシュ (16進数64文字) を計算する。 */
+    /**
+     * アップロードされたファイルの SHA-256 ハッシュ (16進数64文字) を計算する。
+     * 同一ファイルの二重投稿を検出するための指紋として使う (呼び出し側で一意チェックする)。
+     *
+     * @param file ハッシュ対象のアップロードファイル
+     * @return SHA-256 の16進数文字列 (64文字)
+     * @throws IOException ファイルの読み取りに失敗した場合
+     */
     public String computeSha256(MultipartFile file) throws IOException {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            // DigestInputStream で読みながら逐次ハッシュ化し、ファイル全体をメモリに載せない
             try (InputStream in = new DigestInputStream(file.getInputStream(), digest)) {
                 in.readAllBytes();
             }
             return HexFormat.of().formatHex(digest.digest());
         } catch (NoSuchAlgorithmException e) {
+            // SHA-256 は Java 標準で必ず提供されるため、通常ここには到達しない
             throw new IllegalStateException("SHA-256 が利用できません", e);
         }
     }
 
-    /** 一時ディレクトリへ保存する。 */
+    /**
+     * 一時ディレクトリへ保存する。
+     * いきなり本番へ置かないのは、DB保存が失敗した投稿のファイルを
+     * 本番に残さないため (流れの全体像は ModService の投稿処理を参照)。
+     * なお {@code thumbnail} 引数は保存先の振り分けに使わず、呼び出し側の
+     * 意味付け (jar かサムネイルか) を揃えるために受け取っている。
+     *
+     * @param file アップロードされたファイル
+     * @param storedName {@link #generateStoredName(String)} で採番した保存名
+     * @param thumbnail サムネイルかどうか (一時保存では保存先は変わらない)
+     * @throws IOException 書き込みに失敗した場合 (呼び出し側で一時ファイルの後始末を行う)
+     */
     public void saveTemp(MultipartFile file, String storedName, boolean thumbnail) throws IOException {
         Path target = tmpDir.resolve(storedName);
         try (InputStream in = file.getInputStream()) {
@@ -90,7 +123,16 @@ public class FileStorageService {
         log.debug("一時保存: {} ({} bytes)", target, file.getSize());
     }
 
-    /** 一時ファイルを本番ディレクトリへ移動する。移動失敗時は例外を送出する。 */
+    /**
+     * 一時ファイルを本番ディレクトリへ移動する。移動失敗時は例外を送出する。
+     * 削除系メソッドと違いここで例外を飲まないのは、移動の成否によって
+     * 呼び出し側が補償処理 (DBレコードの削除や巻き戻し) を行う必要があるため。
+     * 一時・本番は同一ストレージ配下のため、通常はコピーでなく移動として処理される。
+     *
+     * @param storedName 移動対象の保存名
+     * @param thumbnail true ならサムネイル用、false なら .jar 用ディレクトリへ移動する
+     * @throws IOException 移動に失敗した場合
+     */
     public void moveTempToProduction(String storedName, boolean thumbnail) throws IOException {
         Path source = tmpDir.resolve(storedName);
         Path target = productionPath(storedName, thumbnail);
@@ -98,7 +140,16 @@ public class FileStorageService {
         log.debug("本番へ移動: {} -> {}", source, target);
     }
 
-    /** 本番ディレクトリのファイルを削除する (存在しなくてもよい)。 */
+    /**
+     * 本番ディレクトリのファイルを削除する (存在しなくてもよい)。
+     * 削除失敗時に例外を投げずログのみに留めるのは意図的:
+     * 呼び出し側では多くの場合 DB 側の処理が完了済みであり、ここで例外を投げると
+     * 「DBは消えたのに処理全体が失敗扱い」になってしまうため。
+     * 消し損ねたファイルは孤児ファイルとして夜間バッチが回収する前提。
+     *
+     * @param storedName 保存名 (null の場合は何もしない。サムネイル無しの Mod 等を想定)
+     * @param thumbnail true ならサムネイル用、false なら .jar 用ディレクトリを対象にする
+     */
     public void deleteProduction(String storedName, boolean thumbnail) {
         if (storedName == null) {
             return;

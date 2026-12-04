@@ -30,6 +30,18 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import java.io.IOException;
 import java.util.Optional;
 
+/**
+ * MOD の閲覧・投稿・編集・削除申請を担う中心的なコントローラ。
+ *
+ * <p>一覧と詳細は未ログインでも閲覧できる公開画面、投稿・編集・削除申請は
+ * ログイン必須である。特に編集と削除申請は「投稿者本人だけ」という所有権チェックを
+ * {@link PreAuthorize} でメソッド単位に課している（チェック失敗時は
+ * {@code GlobalExceptionHandler} が 403 画面へ振り分ける）。</p>
+ *
+ * <p>ファイルアップロードを伴う処理では、入力エラーや業務エラーが発生しても
+ * フォーム画面に戻れるよう、エラー時はセレクトボックス用の一覧などを
+ * モデルへ再設定してからフォームを再表示する。</p>
+ */
 @Controller
 public class ModController {
 
@@ -41,12 +53,34 @@ public class ModController {
         this.userRepository = userRepository;
     }
 
+    /**
+     * 現在の認証情報からログイン中の {@link User} エンティティを取得するヘルパー。
+     * 認証済みであることと DB 上のユーザーが存在することは別問題のため、
+     * 見つからない場合は不整合として {@link IllegalStateException} を投げる。
+     *
+     * @param authentication Spring Security が注入する認証情報
+     * @return ログインユーザー
+     */
     private User currentUser(Authentication authentication) {
         return userRepository.findByUsername(authentication.getName())
                 .orElseThrow(() -> new IllegalStateException("ログインユーザーが見つかりません。"));
     }
 
-    /** トップ / MOD一覧 (カード形式、絞り込み検索、20件/ページ)。 */
+    /**
+     * トップ／MOD 一覧を表示する（カード形式、絞り込み検索、20件／ページ）。
+     *
+     * <p>キーワード・バージョン・ローダーは任意の絞り込み条件で、未指定（null）の
+     * 条件はサービス層側で「絞り込まない」として扱われる。並び順は新着順
+     * （createdAt の降順）固定。検索条件の現在値は、画面で選択状態を保持し
+     * ページングリンクにも引き継げるよう、そのままモデルへ戻している。</p>
+     *
+     * @param keyword タイトル等への部分一致キーワード（任意）
+     * @param versionId バージョンによる絞り込み（任意）
+     * @param loaderId ローダーによる絞り込み（任意）
+     * @param page 0 始まりのページ番号（デフォルト 0）
+     * @param model ビューへ渡す属性
+     * @return テンプレート名 "index"
+     */
     @GetMapping({"/", "/mods"})
     public String index(@RequestParam(required = false) String keyword,
                         @RequestParam(required = false) Long versionId,
@@ -64,7 +98,23 @@ public class ModController {
         return "index";
     }
 
-    /** MOD詳細。 */
+    /**
+     * MOD 詳細を表示する。
+     *
+     * <p>存在しない ID の場合は {@link IllegalArgumentException} を投げ、
+     * {@code GlobalExceptionHandler} に 404 画面への振り分けを任せる。</p>
+     *
+     * <p>編集・削除申請ボタンの表示制御のため、閲覧者が「投稿者本人か」
+     * 「管理者か」「削除申請が対応待ちか」を判定してモデルへ渡す。
+     * 本人判定では、未ログイン時に principal が文字列 "anonymousUser" になる
+     * Spring Security の仕様を除外している点に注意（名前の偶然の一致による
+     * 誤判定を防ぐため）。</p>
+     *
+     * @param id 表示対象の MOD ID
+     * @param model ビューへ渡す属性
+     * @param authentication 閲覧者の認証情報（未ログイン時は匿名認証が入る場合がある）
+     * @return テンプレート名 "mod-detail"
+     */
     @GetMapping("/mods/{id}")
     public String detail(@PathVariable Long id, Model model, Authentication authentication) {
         Mod mod = modService.findById(id)
@@ -84,7 +134,14 @@ public class ModController {
         return "mod-detail";
     }
 
-    /** MOD新規投稿フォーム。 */
+    /**
+     * MOD 新規投稿フォームを表示する。
+     * 新規／編集で同じテンプレート（mod-form）を使い回すため、
+     * {@code editMode=false} で新規であることを画面側へ伝える。
+     *
+     * @param model ビューへ渡す属性
+     * @return テンプレート名 "mod-form"
+     */
     @GetMapping("/mods/new")
     public String newForm(Model model) {
         model.addAttribute("modForm", new ModForm());
@@ -94,7 +151,28 @@ public class ModController {
         return "mod-form";
     }
 
-    /** MOD新規投稿。 */
+    /**
+     * MOD を新規投稿する。
+     *
+     * <p>jar ファイルは投稿に必須だが、ファイル入力は DTO のフィールドではないため
+     * {@code @Valid} では検証できない。そこで未選択チェックをここで行い、
+     * エラーは便宜上 title フィールドに紐付けて {@code bindingResult} に追加する
+     * （フォーム上部にまとめて表示させるため）。サムネイルは任意。</p>
+     *
+     * <p>サービス層のエラーは性質で分けて捕捉しているが、いずれも利用者へ
+     * メッセージを見せてフォームへ戻す点は共通：重複ファイル・投稿頻度制限・
+     * 入力不備は利用者側の問題、ファイル移動失敗や I/O エラーはサーバ側の問題である。
+     * フォーム再表示時はセレクトボックス用の一覧を再設定しないと画面が壊れるため、
+     * 各分岐で versions／loaders／editMode を必ず入れ直している。</p>
+     *
+     * @param form 投稿フォームの入力値
+     * @param bindingResult バリデーション結果
+     * @param jarFile アップロードされた MOD 本体（必須）
+     * @param thumbnailFile アップロードされたサムネイル画像（任意）
+     * @param authentication 投稿者の認証情報
+     * @param model ビューへ渡す属性
+     * @return 成功時は作成した MOD の詳細へのリダイレクト、エラー時は "mod-form"
+     */
     @PostMapping("/mods")
     public String create(@Valid @ModelAttribute("modForm") ModForm form,
                          BindingResult bindingResult,
@@ -128,7 +206,16 @@ public class ModController {
         }
     }
 
-    /** MOD編集フォーム (本人のみ)。 */
+    /**
+     * MOD 編集フォームを表示する（投稿者本人のみ）。
+     * 所有権チェックは {@link PreAuthorize} でメソッド実行前に行われる。
+     * 既存の値を初期値としてフォームに詰め替え、{@code editMode=true} で
+     * 新規投稿と画面の出し分けを行う。
+     *
+     * @param id 編集対象の MOD ID
+     * @param model ビューへ渡す属性
+     * @return テンプレート名 "mod-form"
+     */
     @PreAuthorize("@modSecurity.isOwner(#id, authentication)")
     @GetMapping("/mods/{id}/edit")
     public String editForm(@PathVariable Long id, Model model) {
@@ -151,7 +238,23 @@ public class ModController {
         return "mod-form";
     }
 
-    /** MOD編集 (本人のみ)。 */
+    /**
+     * MOD の編集内容を保存する（投稿者本人のみ）。
+     *
+     * <p>新規投稿との違い：jar／サムネイルはどちらも任意で、未選択の場合は
+     * 既存ファイルを引き継ぐ（その判定はサービス層側）。エラー時にフォームへ
+     * 戻す際は、画面表示に必要な対象 MOD 本体（modItem）も再取得して入れ直す。
+     * なお頻度制限は新規投稿のみが対象のため、ここでは捕捉していない。</p>
+     *
+     * @param id 編集対象の MOD ID
+     * @param form 編集フォームの入力値
+     * @param bindingResult バリデーション結果
+     * @param jarFile 差し替える場合のみ指定される MOD 本体（任意）
+     * @param thumbnailFile 差し替える場合のみ指定されるサムネイル画像（任意）
+     * @param authentication 編集者の認証情報
+     * @param model ビューへ渡す属性
+     * @return 成功時は編集した MOD の詳細へのリダイレクト、エラー時は "mod-form"
+     */
     @PreAuthorize("@modSecurity.isOwner(#id, authentication)")
     @PostMapping("/mods/{id}/edit")
     public String update(@PathVariable Long id,
@@ -190,7 +293,21 @@ public class ModController {
         }
     }
 
-    /** 削除申請 (本人のみ)。 */
+    /**
+     * MOD の削除申請を送信する（投稿者本人のみ）。
+     *
+     * <p>即時削除ではなく管理者の承認制のため、ここでは申請レコードの作成のみを行い、
+     * 実際の削除は管理者側の承認処理（AdminController）に委ねる。理由は任意入力。
+     * 既に申請中など状態が不正な場合は {@link IllegalStateException}、
+     * 対象が存在しない場合は {@link IllegalArgumentException} が投げられ、
+     * いずれも詳細画面へ戻してフラッシュ属性でエラーを表示する。</p>
+     *
+     * @param id 削除申請対象の MOD ID
+     * @param reason 削除理由（任意）
+     * @param authentication 申請者の認証情報
+     * @param redirectAttributes 結果メッセージの受け渡し用
+     * @return 対象 MOD の詳細へのリダイレクト
+     */
     @PreAuthorize("@modSecurity.isOwner(#id, authentication)")
     @PostMapping("/mods/{id}/delete-request")
     public String requestDeletion(@PathVariable Long id,

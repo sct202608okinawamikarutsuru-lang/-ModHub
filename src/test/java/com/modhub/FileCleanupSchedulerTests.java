@@ -24,6 +24,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 夜間バッチ (FileCleanupScheduler) の検証テスト。
  * 孤児ファイルの削除と、実ファイルのない Mod レコードの削除を確認する。
  * 実行スケジュール (毎日深夜 2 時) 自体はテストしない。
+ *
+ * <p>なぜこのバッチが必要か: 投稿・削除は「DB と実ファイル」の2か所に
+ * またがるため、移動失敗時の補償処理や削除失敗などで、DBから参照されない
+ * 実ファイル (孤児ファイル) や、実ファイルが無い Mod レコードが残り得る。
+ * このテストは、その回収が「残すべきものを消さない」ことも含めて
+ * 正しく働くことを保証する。</p>
+ *
+ * <p>注意: {@code @SpringBootTest} の実コンテキスト＋実ストレージを使う
+ * 統合テストであり、テスト用ファイルは実データと混ざらないよう
+ * 専用のファイル名を使い、検証後は後片付けで削除する。</p>
  */
 @SpringBootTest
 class FileCleanupSchedulerTests {
@@ -46,6 +56,13 @@ class FileCleanupSchedulerTests {
     @Autowired
     private ModLoaderRepository loaderRepository;
 
+    /**
+     * 観点: DBから参照されているファイルは残し、参照されていない
+     * 孤児ファイルだけが削除されること。
+     * 「消えるはず」と「残るはず」を同じ実行で対にして確認することで、
+     * バッチが何も消していないだけ・全部消しているだけ、の両方の
+     * 誤動作を見分けられるようにしている。
+     */
     @Test
     void orphanFileIsDeletedAndReferencedFileIsKept() throws Exception {
         // 参照されている実ファイル (残るはず)
@@ -83,6 +100,11 @@ class FileCleanupSchedulerTests {
         Files.deleteIfExists(kept);
     }
 
+    /**
+     * 観点: 実ファイルが存在しない Mod レコードが削除されること。
+     * ダウンロードできない壊れた投稿が一覧に残り続けるのを防ぐための回収であり、
+     * あえて実ファイルを作らずにレコードだけを用意して再現している。
+     */
     @Test
     void modRecordWithoutRealFileIsDeleted() {
         User user = userRepository.findByUsername("admin").orElseThrow();

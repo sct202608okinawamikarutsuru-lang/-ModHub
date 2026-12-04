@@ -15,6 +15,15 @@ import org.hibernate.annotations.UpdateTimestamp;
 
 import java.time.LocalDateTime;
 
+/**
+ * 投稿された Mod を表す、ModHub の中心エンティティ。
+ *
+ * <p>投稿者（{@link User}）、対応する Minecraft バージョン（{@link McVersion}）と
+ * Mod ローダー（{@link ModLoader}）を持ち、アップロードされたファイルの
+ * 元ファイル名・保存用ファイル名・サイズ・ハッシュなどのメタ情報も保持する。
+ * 一覧・検索で多用されるタイトル、投稿者、バージョン＋ローダーの組み合わせには
+ * インデックスを張っている。</p>
+ */
 @Entity
 @Table(name = "mods", indexes = {
         @Index(name = "idx_mods_title", columnList = "title"),
@@ -27,33 +36,45 @@ public class Mod {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    /** 投稿者。Mod には必ず投稿者が紐づく。 */
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
 
+    /** Mod のタイトル（表示名・検索対象）。 */
     @Column(nullable = false, length = 200)
     private String title;
 
+    /** Mod の説明文（任意、長文可）。 */
     @Column(columnDefinition = "TEXT")
     private String description;
 
+    /** 対応する Minecraft バージョン（未設定の場合あり）。 */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "version_id")
     private McVersion version;
 
+    /** 動作前提の Mod ローダー（未設定の場合あり）。 */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "loader_id")
     private ModLoader loader;
 
+    /** アップロード時にユーザーが付けていた元のファイル名（表示用）。 */
     @Column(name = "file_name", length = 255)
     private String fileName;
 
+    /**
+     * サーバー側で実際に保存するファイル名。
+     * 元名との衝突や重複を避けるため一意であり、ダウンロード時はこの名前で実ファイルを引く。
+     */
     @Column(name = "stored_file_name", nullable = false, unique = true, length = 255)
     private String storedFileName;
 
+    /** サムネイル画像の保存ファイル名（未設定の場合は {@code null}）。 */
     @Column(name = "thumbnail_name", length = 255)
     private String thumbnailName;
 
+    /** アップロードされたファイルのサイズ（バイト）。 */
     @Column(name = "file_size", nullable = false)
     private long fileSize;
 
@@ -66,10 +87,12 @@ public class Mod {
     @Column(name = "file_hash", length = 64)
     private String fileHash;
 
+    /** 投稿日時（作成時に自動設定され、更新しない）。 */
     @CreationTimestamp
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
+    /** 最終更新日時（更新のたびに自動で再設定される）。 */
     @UpdateTimestamp
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;

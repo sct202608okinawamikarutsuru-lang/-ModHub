@@ -21,7 +21,12 @@ import java.nio.file.Path;
 
 /**
  * ファイル配信コントローラ。
- * MODダウンロードはファイルストリーム配信。物理ファイル欠損時は 404。
+ *
+ * <p>MOD 本体（.jar）のダウンロードと、サムネイル画像の配信を担う。
+ * どちらもファイルをメモリに全て読み込まずストリームで返すことで、
+ * 大きなファイルでもメモリ使用量を抑える。DB 上に記録はあっても
+ * 物理ファイルが欠損している場合は {@link FileNotFoundException} を投げ、
+ * {@code GlobalExceptionHandler} により 404 画面へ振り分ける。</p>
  */
 @Controller
 public class DownloadController {
@@ -34,10 +39,29 @@ public class DownloadController {
         this.fileStorageService = fileStorageService;
     }
 
+    /**
+     * MOD 本体ファイルをダウンロードさせる。
+     *
+     * <p>MOD が存在しない場合と、レコードはあるが実ファイルが無い場合を
+     * 区別して {@link FileNotFoundException} を投げる（いずれも最終的には 404 画面になるが、
+     * メッセージで利用者／管理者が状況を判断できるようにするため）。</p>
+     *
+     * <p>ダウンロード時のファイル名は、ユーザーがアップロードした元の名前を優先し、
+     * 無い場合はサーバ側の保存名を使う。日本語など非 ASCII 文字を含む名前でも
+     * 文字化けしないよう、RFC 5987 形式（{@code filename*=UTF-8''...}）で
+     * URL エンコードしてヘッダに載せる。なお {@link URLEncoder} は空白を
+     * {@code +} に変換するが、ファイル名では空白として扱われないことがあるため
+     * {@code %20} へ置き換えている。</p>
+     *
+     * @param id ダウンロード対象の MOD ID
+     * @return jar ファイルを添付として返すレスポンス（Content-Length 付き）
+     * @throws IOException ファイルの読み取りに失敗した場合
+     */
     @GetMapping("/mods/{id}/download")
     public ResponseEntity<Resource> download(@PathVariable Long id) throws IOException {
         Mod mod = modService.findById(id)
                 .orElseThrow(() -> new FileNotFoundException("指定されたMODが見つかりません。"));
+        // 第2引数 false は「サムネイル用ディレクトリではない（MOD本体側）」を表す
         Path filePath = fileStorageService.productionPath(mod.getStoredFileName(), false);
         if (!Files.exists(filePath)) {
             throw new FileNotFoundException("MODの実ファイルが見つかりません。管理者にお問い合わせください。");
@@ -53,9 +77,21 @@ public class DownloadController {
                 .body(resource);
     }
 
+    /**
+     * サムネイル画像を配信する。
+     *
+     * <p>ダウンロードと違い添付ではなく画面表示用に返すため、
+     * Content-Disposition は付けず、実際のファイルから判定した
+     * Content-Type を使う（判定できない場合は汎用の octet-stream にフォールバック）。</p>
+     *
+     * @param filename サムネイルのファイル名（UUID + 拡張子を想定）
+     * @return 画像ファイルを返すレスポンス
+     * @throws IOException ファイルの読み取りに失敗した場合
+     */
     @GetMapping("/thumbnails/{filename}")
     public ResponseEntity<Resource> thumbnail(@PathVariable String filename) throws IOException {
-        // ファイル名は UUID + 拡張子のみを想定し、パス区切り文字を除去する
+        // ファイル名は UUID + 拡張子のみを想定し、パス区切り文字を除去する。
+        // これにより "../" 等を使った想定外ディレクトリへのアクセス（パストラバーサル）を防ぐ
         String safeName = filename.replaceAll("[/\\\\]", "");
         Path filePath = fileStorageService.productionPath(safeName, true);
         if (!Files.exists(filePath)) {

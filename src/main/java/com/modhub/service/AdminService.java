@@ -21,6 +21,15 @@ import java.util.List;
 
 /**
  * 管理者機能のサービス (設計書 3章)。
+ *
+ * <p>一般ユーザーには開放しない操作をここに集約する:</p>
+ * <ul>
+ *   <li>MOD削除申請の一覧取得・承認・却下</li>
+ *   <li>マスタデータ (Minecraftバージョン / Modローダー) の追加</li>
+ * </ul>
+ * <p>特に削除承認は「DBの削除」と「実ファイルの削除」を伴うため、
+ * トランザクションのコミット成否とファイル削除のタイミングを
+ * 厳密に切り分けている (詳細は {@link #approveDeletion(Long)} を参照)。</p>
  */
 @Service
 public class AdminService {
@@ -45,7 +54,12 @@ public class AdminService {
         this.fileStorageService = fileStorageService;
     }
 
-    /** 承認待ちの削除申請を一覧で取得する。 */
+    /**
+     * 承認待ちの削除申請を一覧で取得する。
+     * 管理画面の処理待ちキューとして使うため、申請日時が古い順 (先入れ先出し) に並べる。
+     *
+     * @return ステータスが PENDING の削除申請 (申請日時の昇順)
+     */
     public List<DeletionRequest> findPendingRequests() {
         return deletionRequestRepository.findByStatusOrderByRequestedAtAsc(DeletionStatus.PENDING);
     }
@@ -77,8 +91,12 @@ public class AdminService {
         request.setStatus(DeletionStatus.APPROVED);
         request.setDecidedAt(LocalDateTime.now());
         deletionRequestRepository.save(request);
-        // Mod の削除に伴い、ON DELETE CASCADE で削除申請も一緒に削除される
+        // Mod の削除に伴い、ON DELETE CASCADE で削除申請も一緒に削除される。
+        // なおファイル名・Mod ID は削除前にローカル変数へ退避済み:
+        // 削除後はエンティティ経由で安全に辿れなくなるため、コミット後の
+        // ファイル削除では退避した値だけを使う。
         modRepository.delete(mod);
+        // flush で削除SQLをこの場で発行し、CASCADE の成否をトランザクション内に確定させる
         modRepository.flush();
         log.info("削除申請を承認しました: requestId={} modId={} title={}", requestId, modId, mod.getTitle());
 
@@ -103,6 +121,13 @@ public class AdminService {
 
     /**
      * 削除申請を却下する。status を REJECTED に更新する。Mod は変更しない。
+     * 承認と違い実ファイルには一切触れないため、コミット後の後処理は不要。
+     * 却下済みの申請を履歴として残すことで、同じ Mod への再申請時に
+     * 過去の判断を参照できる。
+     *
+     * @param requestId 却下対象の削除申請ID
+     * @throws IllegalArgumentException 申請が存在しない場合
+     * @throws IllegalStateException 申請が既に処理済み (PENDING でない) の場合
      */
     @Transactional
     public void rejectDeletion(Long requestId) {
@@ -117,7 +142,15 @@ public class AdminService {
         log.info("削除申請を却下しました: requestId={} modId={}", requestId, request.getMod().getId());
     }
 
-    /** マイクラのバージョンを追加する。 */
+    /**
+     * マイクラのバージョンを追加する。
+     * 前後の空白を取り除いたうえで、空文字と重複登録を弾く
+     * ({@link #addLoader(String)} と共通のマスタ追加ルール)。
+     *
+     * @param name 追加するバージョン名 (例: "1.20.1")
+     * @return 保存されたバージョン
+     * @throws IllegalArgumentException 空文字、または同名が登録済みの場合
+     */
     public McVersion addVersion(String name) {
         String trimmed = name == null ? "" : name.trim();
         if (trimmed.isEmpty()) {
@@ -129,7 +162,14 @@ public class AdminService {
         return versionRepository.save(new McVersion(trimmed));
     }
 
-    /** ローダーを追加する。 */
+    /**
+     * ローダーを追加する。検証ルールは {@link #addVersion(String)} と同じ
+     * (前後空白の除去、空文字・重複の禁止)。
+     *
+     * @param name 追加するローダー名 (例: "Forge", "Fabric")
+     * @return 保存されたローダー
+     * @throws IllegalArgumentException 空文字、または同名が登録済みの場合
+     */
     public ModLoader addLoader(String name) {
         String trimmed = name == null ? "" : name.trim();
         if (trimmed.isEmpty()) {

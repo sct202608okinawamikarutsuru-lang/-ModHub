@@ -1,7 +1,9 @@
 package com.modhub.batch;
 
 import com.modhub.model.Mod;
+import com.modhub.model.UploadRequest;
 import com.modhub.repository.ModRepository;
+import com.modhub.repository.UploadRequestRepository;
 import com.modhub.service.FileStorageService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,14 +38,18 @@ public class FileCleanupScheduler {
     private static final Logger log = LoggerFactory.getLogger(FileCleanupScheduler.class);
 
     private final ModRepository modRepository;
+    private final UploadRequestRepository uploadRequestRepository;
     private final FileStorageService fileStorageService;
 
     /**
      * コンストラクタインジェクションで依存を受け取る。
      * フィールドを final にすることで、生成後に差し替えられないことを保証する。
      */
-    public FileCleanupScheduler(ModRepository modRepository, FileStorageService fileStorageService) {
+    public FileCleanupScheduler(ModRepository modRepository,
+                                UploadRequestRepository uploadRequestRepository,
+                                FileStorageService fileStorageService) {
         this.modRepository = modRepository;
+        this.uploadRequestRepository = uploadRequestRepository;
         this.fileStorageService = fileStorageService;
     }
 
@@ -82,6 +88,16 @@ public class FileCleanupScheduler {
         }
         deleteUnknownFiles(fileStorageService.getModsDir(), knownJarNames, "jar");
         deleteUnknownFiles(fileStorageService.getThumbnailsDir(), knownThumbnailNames, "サムネイル");
+        // 審査待ちディレクトリは、申請レコードが参照しているファイルだけを残す
+        // (却下時の削除漏れや、申請レコードが手作業で消えた場合の孤児を回収する)
+        Set<String> knownPendingNames = new HashSet<>();
+        for (UploadRequest request : uploadRequestRepository.findAll()) {
+            knownPendingNames.add(request.getStoredFileName());
+            if (request.getThumbnailName() != null) {
+                knownPendingNames.add(request.getThumbnailName());
+            }
+        }
+        deleteUnknownFiles(fileStorageService.getPendingDir(), knownPendingNames, "審査待ちファイル");
         // 一時ディレクトリは「残っていてよいファイル」が無いため、空集合を渡して全件を削除対象にする
         // (アップロード途中で放置された一時ファイルの掃除を兼ねる)
         deleteUnknownFiles(fileStorageService.getTmpDir(), Set.of(), "一時ファイル");

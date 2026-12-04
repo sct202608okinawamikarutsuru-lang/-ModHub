@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head('アップロード申請の審査')}"></head>
+<body>
+<header th:replace="~{fragments :: header}"></header>
+<main class="container narrow">
+    <h1>アップロード申請の審査</h1>
+
+    <div th:if="${message}" class="alert alert-info" th:text="${message}"></div>
+    <div th:if="${error}" class="alert alert-error" th:text="${error}"></div>
+
+    <table class="table">
+        <tbody>
+            <tr><th>タイトル</th><td th:text="${uploadRequest.title}">MOD</td></tr>
+            <tr><th>申請者</th><td th:text="${uploadRequest.user.username}">user</td></tr>
+            <tr><th>説明</th><td th:text="${uploadRequest.description}">説明</td></tr>
+            <tr><th>マイクラのバージョン</th><td th:text="${uploadRequest.version != null ? uploadRequest.version.name : '指定なし'}">-</td></tr>
+            <tr><th>ローダー</th><td th:text="${uploadRequest.loader != null ? uploadRequest.loader.name : '指定なし'}">-</td></tr>
+            <tr><th>ファイル名</th><td th:text="${uploadRequest.fileName}">file.jar</td></tr>
+            <tr><th>ファイルサイズ</th><td th:text="${uploadRequest.fileSize} + ' バイト'">0 バイト</td></tr>
+            <tr><th>SHA-256</th><td th:text="${uploadRequest.fileHash}">-</td></tr>
+            <tr><th>状態</th><td th:text="${uploadRequest.status.name() == 'PENDING' ? '審査中' : (uploadRequest.status.name() == 'APPROVED' ? '承認済み' : '却下')}">審査中</td></tr>
+            <tr><th>申請日時</th><td th:text="${#temporals.format(uploadRequest.requestedAt, 'yyyy/MM/dd HH:mm')}">2026/11/23</td></tr>
+            <tr th:if="${uploadRequest.decidedAt != null}"><th>審査日時</th><td th:text="${#temporals.format(uploadRequest.decidedAt, 'yyyy/MM/dd HH:mm')}">-</td></tr>
+            <tr th:if="${uploadRequest.rejectReason != null}"><th>却下理由</th><td th:text="${uploadRequest.rejectReason}">-</td></tr>
+            <tr th:if="${uploadRequest.publishedModId != null}"><th>公開先</th>
+                <td><a th:href="@{/mods/{id}(id=${uploadRequest.publishedModId})}">公開された MOD を見る</a></td></tr>
+        </tbody>
+    </table>
+
+    <!-- 審査中のみ、内容確認用ダウンロードと承認／却下の操作を表示する -->
+    <div th:if="${uploadRequest.status.name() == 'PENDING'}">
+        <p>
+            <a th:href="@{/admin/upload-requests/{id}/download(id=${uploadRequest.id})}" class="btn">提出ファイルをダウンロードして確認</a>
+        </p>
+        <form th:action="@{/admin/upload-requests/{id}/approve(id=${uploadRequest.id})}" method="post" class="form">
+            <button type="submit" class="btn btn-primary"
+                    onclick="return confirm('この申請を承認し、MODを公開します。よろしいですか?');">承認して公開する</button>
+        </form>
+        <form th:action="@{/admin/upload-requests/{id}/reject(id=${uploadRequest.id})}" method="post" class="form">
+            <div class="form-group">
+                <label for="reason">却下理由（任意。申請者に表示されます）</label>
+                <textarea id="reason" name="reason" rows="3"></textarea>
+            </div>
+            <button type="submit" class="btn btn-danger"
+                    onclick="return confirm('この申請を却下します。提出ファイルは削除されます。よろしいですか?');">却下する</button>
+        </form>
+    </div>
+
+    <p><a th:href="@{/admin}" class="btn">ダッシュボードに戻る</a></p>
+</main>
+<footer th:replace="~{fragments :: footer}"></footer>
+</body>
+</html>

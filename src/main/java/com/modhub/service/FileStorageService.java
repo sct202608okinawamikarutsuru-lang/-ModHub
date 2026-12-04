@@ -25,6 +25,7 @@ import java.util.UUID;
  *
  * 配置:
  *   {app.storage.dir}/tmp/         一時ディレクトリ (投稿時の受け取り用)
+ *   {app.storage.dir}/pending/     審査待ちディレクトリ (アップロード申請の隔離領域)
  *   {app.storage.dir}/mods/        本番ディレクトリ (.jar)
  *   {app.storage.dir}/thumbnails/  本番ディレクトリ (サムネイル)
  * 保存ファイル名はシステム採番の UUID + 拡張子のみ (ディレクトリトラバーサル対策)。
@@ -36,12 +37,14 @@ public class FileStorageService {
 
     private final Path baseDir;
     private final Path tmpDir;
+    private final Path pendingDir;
     private final Path modsDir;
     private final Path thumbnailsDir;
 
     public FileStorageService(@Value("${app.storage.dir:./uploads}") String storageDir) {
         this.baseDir = Path.of(storageDir);
         this.tmpDir = baseDir.resolve("tmp");
+        this.pendingDir = baseDir.resolve("pending");
         this.modsDir = baseDir.resolve("mods");
         this.thumbnailsDir = baseDir.resolve("thumbnails");
     }
@@ -54,6 +57,7 @@ public class FileStorageService {
     @PostConstruct
     public void init() throws IOException {
         Files.createDirectories(tmpDir);
+        Files.createDirectories(pendingDir);
         Files.createDirectories(modsDir);
         Files.createDirectories(thumbnailsDir);
         log.info("ファイル保存先を初期化しました: {}", baseDir.toAbsolutePath());
@@ -171,6 +175,71 @@ public class FileStorageService {
         } catch (IOException e) {
             log.warn("一時ファイルの削除に失敗しました: {}", storedName, e);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 審査待ちディレクトリ (アップロード申請の隔離領域)
+    // ------------------------------------------------------------------
+
+    /**
+     * 審査待ちディレクトリへ保存する。
+     * アップロード申請で受け取ったファイルは、承認されるまで本番とは別の
+     * 隔離領域に置き、ダウンロード対象にも一覧にも出ないようにする。
+     * jar とサムネイルは同じディレクトリに置く (保存名は UUID で一意)。
+     *
+     * @param file アップロードされたファイル
+     * @param storedName {@link #generateStoredName(String)} で採番した保存名
+     * @throws IOException 書き込みに失敗した場合 (呼び出し側で後始末を行う)
+     */
+    public void savePending(MultipartFile file, String storedName) throws IOException {
+        Path target = pendingDir.resolve(storedName);
+        try (InputStream in = file.getInputStream()) {
+            Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+        log.debug("審査待ちへ保存: {} ({} bytes)", target, file.getSize());
+    }
+
+    /**
+     * 審査待ちファイルを本番ディレクトリへ移動する (承認時の公開処理)。
+     * 移動失敗時は例外を送出する。呼び出し側が補償処理 (Mod レコードの削除等) を
+     * 行う前提である点は {@link #moveTempToProduction(String, boolean)} と同じ。
+     *
+     * @param storedName 移動対象の保存名
+     * @param thumbnail true ならサムネイル用、false なら .jar 用ディレクトリへ移動する
+     * @throws IOException 移動に失敗した場合
+     */
+    public void movePendingToProduction(String storedName, boolean thumbnail) throws IOException {
+        Path source = pendingDir.resolve(storedName);
+        Path target = productionPath(storedName, thumbnail);
+        Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        log.debug("審査待ちから本番へ移動: {} -> {}", source, target);
+    }
+
+    /**
+     * 審査待ちファイルを削除する (存在しなくてもよい)。
+     * 却下時の後始末用。例外を飲む理由は {@link #deleteProduction(String, boolean)} と同じで、
+     * 消し損ねたファイルは夜間バッチが回収する前提。
+     *
+     * @param storedName 保存名 (null の場合は何もしない)
+     */
+    public void deletePending(String storedName) {
+        if (storedName == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(pendingDir.resolve(storedName));
+        } catch (IOException e) {
+            log.warn("審査待ちファイルの削除に失敗しました (夜間バッチで回収します): {}", storedName, e);
+        }
+    }
+
+    /** 審査待ちファイルのパスを返す (管理者の内容確認ダウンロード用)。 */
+    public Path pendingPath(String storedName) {
+        return pendingDir.resolve(storedName);
+    }
+
+    public Path getPendingDir() {
+        return pendingDir;
     }
 
     /** 本番ファイルのパスを返す。 */

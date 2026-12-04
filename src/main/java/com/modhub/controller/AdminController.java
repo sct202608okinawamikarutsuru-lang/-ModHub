@@ -1,7 +1,16 @@
 package com.modhub.controller;
 
+import com.modhub.exception.FileMoveFailedException;
+import com.modhub.model.UploadRequest;
 import com.modhub.service.AdminService;
+import com.modhub.service.FileStorageService;
 import com.modhub.service.ModService;
+import com.modhub.service.UploadRequestService;
+import org.springframework.core.io.InputStreamResource;
+import org.springframework.core.io.Resource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -9,6 +18,13 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
+
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /**
  * 管理者向け機能のコントローラ。
@@ -27,10 +43,16 @@ public class AdminController {
 
     private final AdminService adminService;
     private final ModService modService;
+    private final UploadRequestService uploadRequestService;
+    private final FileStorageService fileStorageService;
 
-    public AdminController(AdminService adminService, ModService modService) {
+    public AdminController(AdminService adminService, ModService modService,
+                           UploadRequestService uploadRequestService,
+                           FileStorageService fileStorageService) {
         this.adminService = adminService;
         this.modService = modService;
+        this.uploadRequestService = uploadRequestService;
+        this.fileStorageService = fileStorageService;
     }
 
     /**
@@ -47,6 +69,9 @@ public class AdminController {
     public String dashboard(Model model) {
         model.addAttribute("pendingRequests", adminService.findPendingRequests());
         model.addAttribute("allRequests", adminService.findAllRequests());
+        // アップロード申請も削除申請と同じく「対応待ち」と「履歴」を分けて渡す
+        model.addAttribute("pendingUploadRequests", uploadRequestService.findPendingRequests());
+        model.addAttribute("allUploadRequests", uploadRequestService.findAllRequests());
         model.addAttribute("versions", modService.findAllVersions());
         model.addAttribute("loaders", modService.findAllLoaders());
         return "admin";
@@ -130,6 +155,102 @@ public class AdminController {
         try {
             adminService.rejectDeletion(id);
             redirectAttributes.addFlashAttribute("message", "削除申請を却下しました。");
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            redirectAttributes.addFlashAttribute("error", e.getMessage());
+        }
+        return "redirect:/admin";
+    }
+
+    // ------------------------------------------------------------------
+    // アップロード申請の審査
+    // ------------------------------------------------------------------
+
+    /**
+     * アップロード申請の詳細を表示する。
+     * 申請内容（タイトル・対応環境・ファイル情報）を確認し、提出ファイルの
+     * ダウンロードと承認／却下を行える画面。審査済みの申請では結果も表示する。
+     *
+     * @param id 対象のアップロード申請 ID
+     * @param model ビューへ渡す属性
+     * @return テンプレート名 "admin-upload-request-detail"
+     */
+    @GetMapping("/admin/upload-requests/{id}")
+    public String uploadRequestDetail(@PathVariable Long id, Model model) {
+        UploadRequest request = uploadRequestService.findById(id)
+                .orElseThrow(() -> new IllegalArgumentException("指定されたアップロード申請が見つかりません。"));
+        model.addAttribute("uploadRequest", request);
+        return "admin-upload-request-detail";
+    }
+
+    /**
+     * 審査用に、提出された jar ファイルをダウンロードさせる。
+     * ファイルはまだ審査待ち領域にあるため、本番用ダウンロード
+     * （{@code DownloadController}）とは別にここで配信する。
+     * 配信の作法（ストリーム返却・RFC 5987 のファイル名）は DownloadController と揃えている。
+     * 処理済み（承認済み／却下）の申請ではファイルが審査待ち領域に無いため 404 になる。
+     *
+     * @param id 対象のアップロード申請 ID
+     * @return jar ファイルを添付として返すレスポンス
+     * @throws IOException ファイルの読み取りに失敗した場合
+     */
+    @GetMapping("/admin/upload-requests/{id}/download")
+    public ResponseEntity<Resource> downloadUploadRequestFile(@PathVariable Long id) throws IOException {
+        UploadRequest request = uploadRequestService.findById(id)
+                .orElseThrow(() -> new FileNotFoundException("指定されたアップロード申請が見つかりません。"));
+        Path filePath = fileStorageService.pendingPath(request.getStoredFileName());
+        if (!Files.exists(filePath)) {
+            throw new FileNotFoundException("提出ファイルが見つかりません（審査済みの申請ではファイルは移動／削除されています）。");
+        }
+        InputStreamResource resource = new InputStreamResource(Files.newInputStream(filePath));
+        String encodedName = URLEncoder.encode(
+                request.getFileName() != null ? request.getFileName() : request.getStoredFileName(),
+                StandardCharsets.UTF_8).replace("+", "%20");
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType("application/java-archive"))
+                .contentLength(Files.size(filePath))
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + encodedName)
+                .body(resource);
+    }
+
+    /**
+     * アップロード申請を承認し、通常の Mod として公開する。
+     * 承認処理本体（Mod 作成・ファイルの本番移動）は
+     * {@link UploadRequestService#approve(Long)} が担う。
+     *
+     * @param id 対象のアップロード申請 ID
+     * @param redirectAttributes 結果メッセージの受け渡し用
+     * @return ダッシュボードへのリダイレクト
+     */
+    @PostMapping("/admin/upload-requests/{id}/approve")
+    public String approveUpload(@PathVariable Long id, RedirectAttributes redirectAttributes) {
+        try {
+            uploadRequestService.approve(id);
+            redirectAttributes.addFlashAttribute("message", "アップロード申請を承認し、MODを公開しました。");
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            redirectAttributes.addFlashAttribute("error", e.getMessage());
+        } catch (FileMoveFailedException e) {
+            // ファイル移動失敗はサービス層で補償済みのため、ここでは結果だけ伝える
+            redirectAttributes.addFlashAttribute("error", e.getMessage());
+        }
+        return "redirect:/admin";
+    }
+
+    /**
+     * アップロード申請を却下する（提出ファイルは削除され、公開はされない）。
+     * 却下理由は任意で、申請者の履歴画面に表示される。
+     *
+     * @param id 対象のアップロード申請 ID
+     * @param reason 却下理由（任意）
+     * @param redirectAttributes 結果メッセージの受け渡し用
+     * @return ダッシュボードへのリダイレクト
+     */
+    @PostMapping("/admin/upload-requests/{id}/reject")
+    public String rejectUpload(@PathVariable Long id,
+                               @RequestParam(value = "reason", required = false) String reason,
+                               RedirectAttributes redirectAttributes) {
+        try {
+            uploadRequestService.reject(id, reason);
+            redirectAttributes.addFlashAttribute("message", "アップロード申請を却下しました。");
         } catch (IllegalArgumentException | IllegalStateException e) {
             redirectAttributes.addFlashAttribute("error", e.getMessage());
         }

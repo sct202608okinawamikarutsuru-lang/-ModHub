@@ -360,7 +360,9 @@ public class ModService {
     // 検証・組立
     // ------------------------------------------------------------------
 
-    private void validateJarFile(MultipartFile file) {
+    // アップロード申請 (UploadRequestService) でも同じ検証ルールを共有するため、
+    // この2メソッドは private ではなくパッケージプライベートにしている
+    void validateJarFile(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("MODファイル (.jar) を選択してください。");
         }
@@ -372,7 +374,7 @@ public class ModService {
         }
     }
 
-    private void validateThumbnailFile(MultipartFile file) {
+    void validateThumbnailFile(MultipartFile file) {
         String ext = FileStorageService.extensionOf(file.getOriginalFilename());
         if (!".png".equals(ext) && !".jpg".equals(ext) && !".jpeg".equals(ext) && !".webp".equals(ext)) {
             throw new IllegalArgumentException("サムネイルは .png / .jpg / .webp 形式のみアップロードできます。");

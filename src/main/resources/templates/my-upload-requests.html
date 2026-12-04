@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head('申請履歴')}"></head>
+<body>
+<header th:replace="~{fragments :: header}"></header>
+<main class="container">
+    <h1>申請履歴</h1>
+
+    <div th:if="${message}" class="alert alert-info" th:text="${message}"></div>
+    <div th:if="${error}" class="alert alert-error" th:text="${error}"></div>
+
+    <div th:if="${requests.empty}">
+        <p>まだアップロード申請はありません。</p>
+        <p><a th:href="@{/upload-requests/new}" class="btn btn-primary">アップロード申請をする</a></p>
+    </div>
+    <table th:unless="${requests.empty}" class="table">
+        <thead>
+            <tr><th>タイトル</th><th>ファイル名</th><th>状態</th><th>申請日時</th><th>審査日時</th><th>備考</th></tr>
+        </thead>
+        <tbody>
+            <tr th:each="req : ${requests}">
+                <td th:text="${req.title}">MOD</td>
+                <td th:text="${req.fileName}">file.jar</td>
+                <td th:text="${req.status.name() == 'PENDING' ? '審査中' : (req.status.name() == 'APPROVED' ? '承認済み' : '却下')}">審査中</td>
+                <td th:text="${#temporals.format(req.requestedAt, 'yyyy/MM/dd HH:mm')}">2026/11/23</td>
+                <td th:text="${req.decidedAt != null ? #temporals.format(req.decidedAt, 'yyyy/MM/dd HH:mm') : '-'}">-</td>
+                <td>
+                    <!-- 承認済みなら公開先の MOD へ、却下なら理由を表示する -->
+                    <a th:if="${req.status.name() == 'APPROVED' and req.publishedModId != null}"
+                       th:href="@{/mods/{id}(id=${req.publishedModId})}">公開ページを見る</a>
+                    <span th:if="${req.status.name() == 'REJECTED' and req.rejectReason != null}"
+                          th:text="'却下理由: ' + ${req.rejectReason}">却下理由</span>
+                </td>
+            </tr>
+        </tbody>
+    </table>
+</main>
+<footer th:replace="~{fragments :: footer}"></footer>
+</body>
+</html>

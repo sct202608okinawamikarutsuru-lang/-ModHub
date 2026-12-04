@@ -139,11 +139,18 @@ public class ModController {
      * 新規／編集で同じテンプレート（mod-form）を使い回すため、
      * {@code editMode=false} で新規であることを画面側へ伝える。
      *
+     * <p>直接投稿は管理者のみ。一般ユーザーはアップロード申請フォームへ誘導する
+     * （申請フローは {@link UploadRequestController} を参照）。</p>
+     *
      * @param model ビューへ渡す属性
-     * @return テンプレート名 "mod-form"
+     * @param authentication 閲覧者の認証情報
+     * @return テンプレート名 "mod-form"（一般ユーザーの場合は申請フォームへのリダイレクト）
      */
     @GetMapping("/mods/new")
-    public String newForm(Model model) {
+    public String newForm(Model model, Authentication authentication) {
+        if (!currentUser(authentication).isAdmin()) {
+            return "redirect:/upload-requests/new";
+        }
         model.addAttribute("modForm", new ModForm());
         model.addAttribute("versions", modService.findAllVersions());
         model.addAttribute("loaders", modService.findAllLoaders());
@@ -152,7 +159,11 @@ public class ModController {
     }
 
     /**
-     * MOD を新規投稿する。
+     * MOD を新規投稿する（管理者のみ）。
+     *
+     * <p>一般ユーザーの投稿はアップロード申請制になったため、即時公開される
+     * この直接投稿は管理者専用とし、{@link PreAuthorize} で ROLE_ADMIN に制限する。
+     * 一般ユーザーが送信した場合は {@code GlobalExceptionHandler} が 403 画面へ振り分ける。</p>
      *
      * <p>jar ファイルは投稿に必須だが、ファイル入力は DTO のフィールドではないため
      * {@code @Valid} では検証できない。そこで未選択チェックをここで行い、
@@ -173,6 +184,7 @@ public class ModController {
      * @param model ビューへ渡す属性
      * @return 成功時は作成した MOD の詳細へのリダイレクト、エラー時は "mod-form"
      */
+    @PreAuthorize("hasRole('ADMIN')")
     @PostMapping("/mods")
     public String create(@Valid @ModelAttribute("modForm") ModForm form,
                          BindingResult bindingResult,

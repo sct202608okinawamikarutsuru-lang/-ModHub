@@ -13,8 +13,14 @@
         <a th:href="@{/}" class="logo">Minecraft MOD Hub</a>
         <nav class="nav">
             <a th:href="@{/}">MOD一覧</a>
-            <a sec:authorize="isAuthenticated()" th:href="@{/mods/new}">MODを投稿</a>
-            <a sec:authorize="hasRole('ADMIN')" th:href="@{/admin}">管理者ダッシュボード</a>
+            <!-- 直接投稿は管理者のみ。一般ユーザーは審査制のアップロード申請へ -->
+            <a sec:authorize="hasRole('ADMIN')" th:href="@{/mods/new}">MODを投稿</a>
+            <a sec:authorize="isAuthenticated() and !hasRole('ADMIN')" th:href="@{/upload-requests/new}">アップロード申請</a>
+            <a sec:authorize="isAuthenticated() and !hasRole('ADMIN')" th:href="@{/upload-requests}">申請履歴</a>
+            <!-- 未審査件数のバッジ (件数は GlobalModelAdvice が管理者にだけ供給する) -->
+            <a sec:authorize="hasRole('ADMIN')" th:href="@{/admin}">管理者ダッシュボード
+                <span class="badge" th:if="${pendingUploadCount != null and pendingUploadCount > 0}"
+                      th:text="${pendingUploadCount}">0</span></a>
             <span sec:authorize="isAuthenticated()" class="nav-user">
                 ようこそ、<span sec:authentication="name">ユーザー</span>さん
             </span>

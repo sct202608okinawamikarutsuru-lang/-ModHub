@@ -10,6 +10,51 @@
     <div th:if="${error}" class="alert alert-error" th:text="${error}"></div>
 
     <section>
+        <h2>承認待ちのアップロード申請</h2>
+        <div th:if="${pendingUploadRequests.empty}">
+            <p>承認待ちのアップロード申請はありません。</p>
+        </div>
+        <table th:unless="${pendingUploadRequests.empty}" class="table">
+            <thead>
+                <tr><th>タイトル</th><th>申請者</th><th>ファイル名</th><th>申請日時</th><th>操作</th></tr>
+            </thead>
+            <tbody>
+                <tr th:each="req : ${pendingUploadRequests}">
+                    <td th:text="${req.title}">MOD</td>
+                    <td th:text="${req.user.username}">user</td>
+                    <td th:text="${req.fileName}">file.jar</td>
+                    <td th:text="${#temporals.format(req.requestedAt, 'yyyy/MM/dd HH:mm')}">2026/11/23</td>
+                    <td>
+                        <a th:href="@{/admin/upload-requests/{id}(id=${req.id})}" class="btn btn-small btn-primary">審査する</a>
+                    </td>
+                </tr>
+            </tbody>
+        </table>
+    </section>
+
+    <section>
+        <h2>アップロード申請の履歴</h2>
+        <div th:if="${allUploadRequests.empty}">
+            <p>アップロード申請の履歴はありません。</p>
+        </div>
+        <table th:unless="${allUploadRequests.empty}" class="table">
+            <thead>
+                <tr><th>タイトル</th><th>申請者</th><th>状態</th><th>申請日時</th><th>審査日時</th><th>詳細</th></tr>
+            </thead>
+            <tbody>
+                <tr th:each="req : ${allUploadRequests}">
+                    <td th:text="${req.title}">MOD</td>
+                    <td th:text="${req.user.username}">user</td>
+                    <td th:text="${req.status.name() == 'PENDING' ? '審査中' : (req.status.name() == 'APPROVED' ? '承認済み' : '却下')}">審査中</td>
+                    <td th:text="${#temporals.format(req.requestedAt, 'yyyy/MM/dd HH:mm')}">2026/11/23</td>
+                    <td th:text="${req.decidedAt != null ? #temporals.format(req.decidedAt, 'yyyy/MM/dd HH:mm') : '-'}">-</td>
+                    <td><a th:href="@{/admin/upload-requests/{id}(id=${req.id})}">詳細</a></td>
+                </tr>
+            </tbody>
+        </table>
+    </section>
+
+    <section>
         <h2>承認待ちの削除申請</h2>
         <div th:if="${pendingRequests.empty}">
             <p>承認待ちの削除申請はありません。</p>

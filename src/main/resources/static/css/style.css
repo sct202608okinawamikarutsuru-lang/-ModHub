@@ -34,6 +34,9 @@
 * { box-sizing: border-box; }
 body {
   margin: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
   font-family: "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
   color: var(--fg);
   background-color: var(--canvas);
@@ -46,6 +49,7 @@ body {
 }
 .container { max-width: 960px; margin: 0 auto; padding: 0 16px; }
 .container.narrow { max-width: 640px; }
+main.container { flex: 1 0 auto; width: 100%; }
 a { color: var(--grass-darker); }
 h1 {
   font-family: var(--font-pixel);

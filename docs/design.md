@@ -19,7 +19,7 @@
   * インデックス: `idx_mods_title` (`title`)、 `idx_mods_user` (`user_id`)、 `idx_mods_version_loader` (`version_id`, `loader_id`)
 * **DeletionRequest (`deletion_requests`)**: `id` BIGINT AUTO_INCREMENT PRIMARY KEY, `mod_id` BIGINT NOT NULL (ManyToOne, FK → `mods.id` ON DELETE CASCADE), `user_id` BIGINT NOT NULL (ManyToOne, FK → `users.id`), `reason` TEXT, `status` VARCHAR(20) NOT NULL (`PENDING` / `APPROVED` / `REJECTED`), `requested_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, `decided_at` TIMESTAMP NULL
   * `status` の値: `PENDING`（申請中）、`APPROVED`（承認済み）、`REJECTED`（却下）。
-  * 外部キー `deletion_requests.mod_id → mods.id ON DELETE CASCADE` により、Mod削除時にその削除申請も一緒に削除される。
+  * `mods.withdrawn_at` と `withdrawn_reason` で非公開状態を管理。通常の削除申請ではDBレコード・申請履歴・実ファイルを保持する。旧DBに残るCASCADE制約は通常フローでは発動させない。
 
 ## 3. クラス設計（MVC + バッチ処理）
 
@@ -36,13 +36,13 @@
     * `requestDeletion(...)`: 削除申請を作成する（`status = PENDING`）。
     * `findMods(...)`: 絞り込み検索と一覧取得（20件/ページのページネーション）。
   * `AdminService`
-    * `approveDeletion(...)`: 削除申請の `status` を `APPROVED` に更新してから、Modとその削除申請を一緒に削除する。コミット成功後に `.jar` とサムネイルの実ファイルを削除する（失敗時はログを残し、夜間バッチで回収）。
+    * `approveDeletion(...)`: 削除申請の `status` を `APPROVED` に更新し、同一トランザクションでModを論理削除する。DB、申請履歴、実ファイルは保持する。
     * `rejectDeletion(...)`: 削除申請の `status` を `REJECTED` に更新する。Modは変更しない。
     * `addMaster(...)`: マイクラのバージョンやローダーの新規追加。
 * **Batch層（新設）**
   * `FileCleanupScheduler`: `@Scheduled` を用い、毎日深夜に次のジョブを実行する。
     * `cleanupOrphanFiles()`: DBとファイルシステムを突き合わせて、DBに存在しない実ファイル（孤児ファイル）を削除する。
-    * `cleanupOrphanModRecords()`: 実ファイル（`.jar`・サムネイル）のないModレコードを検知し、ログ付きで削除する。
+    * `cleanupOrphanModRecords()`: 実ファイル（`.jar`・サムネイル）のないModを検知し、ログ付きで非公開にする。本番の自動削除・整合処理は停止。
 * **Repository層**
   * 各種 `JpaRepository` 継承インターフェース
 
@@ -50,13 +50,13 @@
 
 ### 4.1 投稿フロー補足
 * DB保存確定（コミット成功）後の本番ディレクトリへのファイル移動に失敗した場合は、補償処理としてModのDBレコードを削除し、ログに記録する。移動成功時のみ投稿完了とする。
-* 移動失敗で生じる「実ファイルのないModレコード」は、夜間バッチの `cleanupOrphanModRecords()` でも検出・削除する。
+* 移動失敗で生じる「実ファイルのないModレコード」は、夜間バッチの `cleanupOrphanModRecords()` でも検出・非公開にする。
 
 ### 4.2 削除申請フロー補足
-* 承認時は、削除申請の `status` を `APPROVED` に更新してから、Modとその削除申請を一緒に削除する（`deletion_requests.mod_id` の `ON DELETE CASCADE` による）。
-* 物理削除には `.jar` とサムネイルの両方を含める。削除に失敗したファイルは夜間バッチで回収する。
+* 承認時は、削除申請の `status` を `APPROVED` に更新し、Modの `withdrawn_at` を設定する。公開一覧・詳細・ダウンロード・画像配信・編集の対象外とする。
+* 管理者が通報に対応して公開停止する場合も同じ論理削除を使用する。管理者は非公開管理画面から実ファイルの再検査後に復元可能。
 * 却下時は、削除申請の `status` を `REJECTED` に更新する。Modは変更せず、ダッシュボードへ戻る。
 
 ### 4.3 フローチャートPNGについての注意
-* リポジトリ直下の `画面遷移図.png` / `投稿フロー.png` / `削除申請フロー.png` は v2.1 時点のフロー表示のままであり、v2.2 の変更（投稿時の補償処理、削除申請の `status` 定義と却下経路）は反映されていない。
+* リポジトリ直下の `画面遷移図.png` / `投稿フロー.png` / `削除申請フロー.png` は v2.1 時点のフロー表示のままであり、v2.2 の変更および一般公開前の改修（論理削除・通報・復元）は反映されていない。現行仕様は本文と [一般公開前の運用ガイド](public-deployment.md) を参照。
 * テキストのみのプッシュではPNGを更新できないため、図の書き直しは後日行う。図と本文が食い違う場合は、本文（本設計書および要件定義書 v2.2）を正とする。

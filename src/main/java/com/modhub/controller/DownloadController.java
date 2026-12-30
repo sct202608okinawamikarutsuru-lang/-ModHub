@@ -63,7 +63,7 @@ public class DownloadController {
                 .orElseThrow(() -> new FileNotFoundException("指定されたMODが見つかりません。"));
         // 第2引数 false は「サムネイル用ディレクトリではない（MOD本体側）」を表す
         Path filePath = fileStorageService.productionPath(mod.getStoredFileName(), false);
-        if (!Files.exists(filePath)) {
+        if (!Files.isRegularFile(filePath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             throw new FileNotFoundException("MODの実ファイルが見つかりません。管理者にお問い合わせください。");
         }
         InputStreamResource resource = new InputStreamResource(Files.newInputStream(filePath));
@@ -92,15 +92,20 @@ public class DownloadController {
     public ResponseEntity<Resource> thumbnail(@PathVariable String filename) throws IOException {
         // ファイル名は UUID + 拡張子のみを想定し、パス区切り文字を除去する。
         // これにより "../" 等を使った想定外ディレクトリへのアクセス（パストラバーサル）を防ぐ
-        String safeName = filename.replaceAll("[/\\\\]", "");
-        Path filePath = fileStorageService.productionPath(safeName, true);
+        if (!filename.matches("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\.(png|jpg|jpeg|webp)")) {
+            throw new FileNotFoundException("サムネイルが見つかりません。");
+        }
+        if (!modService.isPublicThumbnail(filename)) throw new FileNotFoundException("サムネイルが見つかりません。");
+        Path filePath = fileStorageService.productionPath(filename, true);
         if (!Files.exists(filePath)) {
             throw new FileNotFoundException("サムネイルが見つかりません。");
         }
-        String contentType = Files.probeContentType(filePath);
-        if (contentType == null) {
-            contentType = "application/octet-stream";
-        }
+        String contentType = switch (FileStorageService.extensionOf(filename)) {
+            case ".png" -> "image/png";
+            case ".jpg", ".jpeg" -> "image/jpeg";
+            case ".webp" -> "image/webp";
+            default -> throw new FileNotFoundException("サムネイルが見つかりません。");
+        };
         InputStreamResource resource = new InputStreamResource(Files.newInputStream(filePath));
         return ResponseEntity.ok()
                 .contentType(MediaType.parseMediaType(contentType))

@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head('MODの通報')}"></head>
+<body>
+<header th:replace="~{fragments :: header}"></header>
+<main class="container narrow">
+    <h1>MODの通報</h1>
+    <p th:text="${modItem.title}"></p>
+    <p class="hint">著作権侵害、再配布条件違反、危険なファイルなどを管理者に知らせることができます。通報内容は公開されません。</p>
+    <div th:if="${error}" class="alert alert-error" th:text="${error}"></div>
+    <form th:action="@{/mods/{id}/report(id=${modItem.id})}" method="post" class="form">
+        <div class="form-group">
+            <label for="category">通報理由</label>
+            <select id="category" name="category" required>
+                <option value="著作権・再配布">著作権・再配布条件の違反</option>
+                <option value="危険なファイル">危険なファイル</option>
+                <option value="その他">その他</option>
+            </select>
+        </div>
+        <div class="form-group"><label for="details">詳細（2000文字まで）</label>
+            <textarea id="details" name="details" maxlength="2000" rows="6" required></textarea>
+            <p class="hint">問題の根拠や元の配布ページなどを記載してください。</p>
+        </div>
+        <div class="form-group"><label for="contact">連絡先メール（任意）</label>
+            <input id="contact" name="contact" type="email" maxlength="254" autocomplete="email">
+            <p class="hint">管理者からの確認が必要な場合に使用します。不要な個人情報は記載しないでください。</p>
+        </div>
+        <button type="submit" class="btn btn-primary">通報を送信</button>
+        <a th:href="@{/mods/{id}(id=${modItem.id})}" class="btn">戻る</a>
+    </form>
+</main>
+<footer th:replace="~{fragments :: footer}"></footer>
+</body></html>

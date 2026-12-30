@@ -135,7 +135,7 @@ public class AdminController {
     public String approve(@PathVariable Long id, RedirectAttributes redirectAttributes) {
         try {
             adminService.approveDeletion(id);
-            redirectAttributes.addFlashAttribute("message", "削除申請を承認し、MODを削除しました。");
+            redirectAttributes.addFlashAttribute("message", "削除申請を承認し、MODを非公開にしました。DBと実ファイルは保管しています。");
         } catch (IllegalArgumentException | IllegalStateException e) {
             redirectAttributes.addFlashAttribute("error", e.getMessage());
         }

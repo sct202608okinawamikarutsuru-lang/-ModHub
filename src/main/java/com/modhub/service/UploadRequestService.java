@@ -127,7 +127,7 @@ public class UploadRequestService {
             if (storedThumbnailName != null) {
                 fileStorageService.savePending(thumbnailFile, storedThumbnailName);
             }
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
             fileStorageService.deletePending(storedJarName);
             throw e;
         }
@@ -176,6 +176,11 @@ public class UploadRequestService {
         return uploadRequestRepository.findAllByOrderByRequestedAtDesc();
     }
 
+    public java.util.Set<Long> publicModIds(java.util.List<UploadRequest> requests) {
+        var ids = requests.stream().map(UploadRequest::getPublishedModId).filter(java.util.Objects::nonNull).toList();
+        return modRepository.findAllById(ids).stream().filter(m -> !m.isWithdrawn()).map(Mod::getId).collect(java.util.stream.Collectors.toSet());
+    }
+
     /** 未審査 (PENDING) の件数を取得する (ナビゲーションのバッジ表示用)。 */
     public long countPending() {
         return uploadRequestRepository.countByStatus(UploadStatus.PENDING);
@@ -194,7 +199,7 @@ public class UploadRequestService {
      * @param requestId 承認対象の申請ID
      * @return 公開された Mod
      */
-    public Mod approve(Long requestId) {
+    public synchronized Mod approve(Long requestId) {
         UploadRequest request = uploadRequestRepository.findById(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("指定されたアップロード申請が見つかりません。"));
         if (request.getStatus() != UploadStatus.PENDING) {
@@ -202,6 +207,15 @@ public class UploadRequestService {
         }
         if (modRepository.findByFileHash(request.getFileHash()).isPresent()) {
             throw new IllegalStateException("同じファイルが既に公開されています。この申請は却下してください。");
+        }
+
+        try {
+            fileStorageService.validateStoredFile(fileStorageService.pendingPath(request.getStoredFileName()));
+            if (request.getThumbnailName() != null) {
+                fileStorageService.validateStoredFile(fileStorageService.pendingPath(request.getThumbnailName()));
+            }
+        } catch (IOException ex) {
+            throw new IllegalStateException("審査待ちファイルを検査できません。", ex);
         }
 
         // 申請のスナップショットから Mod を組み立てる。投稿者は申請者になる
@@ -240,7 +254,12 @@ public class UploadRequestService {
             // 補償処理: 移動済みの本番ファイルを消し、Mod レコードも削除する。
             // 移動できなかったファイルは審査待ち領域に残っているため、申請は PENDING のままで再試行できる
             if (jarMoved) {
-                fileStorageService.deleteProduction(jarName, false);
+                try {
+                    java.nio.file.Files.move(fileStorageService.productionPath(jarName, false),
+                            fileStorageService.pendingPath(jarName));
+                } catch (IOException restoreFailure) {
+                    log.error("承認失敗後に審査待ち領域へ戻せませんでした: requestId={}", requestId, restoreFailure);
+                }
             }
             Long modId = mod.getId();
             txTemplate.executeWithoutResult(status -> modRepository.deleteById(modId));
@@ -270,7 +289,7 @@ public class UploadRequestService {
      * @param requestId 却下対象の申請ID
      * @param reason 却下理由 (任意。申請者の履歴画面に表示される)
      */
-    public void reject(Long requestId, String reason) {
+    public synchronized void reject(Long requestId, String reason) {
         UploadRequest request = uploadRequestRepository.findById(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("指定されたアップロード申請が見つかりません。"));
         if (request.getStatus() != UploadStatus.PENDING) {

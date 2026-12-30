@@ -44,7 +44,7 @@ public class ModSecurity {
                 || "anonymousUser".equals(authentication.getPrincipal())) {
             return false;
         }
-        Optional<Mod> mod = modRepository.findById(modId);
+        Optional<Mod> mod = modRepository.findByIdAndWithdrawnAtIsNull(modId);
         // 存在しない Mod や、作成者が紐付いていない Mod は所有者なしとして扱い false を返す
         return mod.isPresent()
                 && mod.get().getUser() != null

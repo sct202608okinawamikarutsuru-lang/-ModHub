@@ -87,7 +87,8 @@ public class ModController {
                         @RequestParam(required = false) Long loaderId,
                         @RequestParam(defaultValue = "0") int page,
                         Model model) {
-        Pageable pageable = PageRequest.of(page, 20, Sort.by(Sort.Direction.DESC, "createdAt"));
+        if (keyword != null && keyword.length() > 200) keyword = keyword.substring(0, 200);
+        Pageable pageable = PageRequest.of(Math.max(0, Math.min(page, 10000)), 20, Sort.by(Sort.Direction.DESC, "createdAt"));
         Page<Mod> mods = modService.findMods(keyword, versionId, loaderId, pageable);
         model.addAttribute("mods", mods);
         model.addAttribute("versions", modService.findAllVersions());
@@ -189,8 +190,10 @@ public class ModController {
     public String create(@Valid @ModelAttribute("modForm") ModForm form,
                          BindingResult bindingResult,
                          @RequestParam("jarFile") MultipartFile jarFile,
+                         @RequestParam(defaultValue = "false") boolean rightsConfirmed,
                          @RequestParam(value = "thumbnailFile", required = false) MultipartFile thumbnailFile,
                          Authentication authentication, Model model) {
+        if (!rightsConfirmed) bindingResult.reject("rights.required", "配布権限と利用ガイドラインを確認してください。");
         if (jarFile == null || jarFile.isEmpty()) {
             bindingResult.rejectValue("title", "jar.required", "MODファイル (.jar) を選択してください。");
         }
@@ -273,8 +276,12 @@ public class ModController {
                          @Valid @ModelAttribute("modForm") ModForm form,
                          BindingResult bindingResult,
                          @RequestParam(value = "jarFile", required = false) MultipartFile jarFile,
+                         @RequestParam(defaultValue = "false") boolean rightsConfirmed,
                          @RequestParam(value = "thumbnailFile", required = false) MultipartFile thumbnailFile,
                          Authentication authentication, Model model) {
+        if (((jarFile != null && !jarFile.isEmpty()) || (thumbnailFile != null && !thumbnailFile.isEmpty())) && !rightsConfirmed) {
+            bindingResult.reject("rights.required", "配布権限と利用ガイドラインを確認してください。");
+        }
         if (bindingResult.hasErrors()) {
             Mod mod = modService.findById(id).orElseThrow();
             model.addAttribute("modItem", mod);

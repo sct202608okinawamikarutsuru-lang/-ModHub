@@ -23,7 +23,7 @@ import java.util.stream.Stream;
  * 夜間バッチ処理 (設計書 3章)。
  * 毎日深夜に次の2つのクリーンアップを行う。
  * 1. cleanupOrphanFiles: DBに存在しない実ファイル (孤児ファイル) を削除する
- * 2. cleanupOrphanModRecords: 実ファイルのない Mod レコードを削除する
+ * 2. cleanupOrphanModRecords: 実ファイルのない Mod を非公開にする
  *
  * <p>アップロード処理の失敗や手作業でのファイル操作などで、DBと実ファイルの
  * 対応がずれた状態（どちらか一方だけが残る状態）を放置すると、ディスク圧迫や
@@ -40,6 +40,9 @@ public class FileCleanupScheduler {
     private final ModRepository modRepository;
     private final UploadRequestRepository uploadRequestRepository;
     private final FileStorageService fileStorageService;
+
+    @org.springframework.beans.factory.annotation.Value("${app.cleanup.destructive:true}")
+    private boolean destructive;
 
     /**
      * コンストラクタインジェクションで依存を受け取る。
@@ -62,6 +65,10 @@ public class FileCleanupScheduler {
      */
     @Scheduled(cron = "0 0 2 * * *")
     public void nightlyCleanup() {
+        if (!destructive) {
+            log.info("本番の自動削除を停止しています。保守時に整合性を確認してください。");
+            return;
+        }
         log.info("夜間クリーンアップを開始します");
         cleanupOrphanFiles();
         cleanupOrphanModRecords();
@@ -104,25 +111,26 @@ public class FileCleanupScheduler {
     }
 
     /**
-     * 実ファイル (.jar・サムネイル) のない Mod レコードをログ付きで削除する。
+     * 実ファイル (.jar・サムネイル) のない Mod をログ付きで非公開にする。
      *
      * <p>cleanupOrphanFiles とは逆方向の整合性チェック。本体 jar が無い場合はもちろん、
-     * サムネイルだけ欠けている場合も表示が壊れるため削除対象に含める。
-     * レコードを実際に削除する処理なので、通常の (書き込み可能な) トランザクションにする。</p>
+     * サムネイルだけ欠けている場合も表示が壊れるため非公開対象に含める。
+     * レコードの公開状態を更新する処理なので、通常の (書き込み可能な) トランザクションにする。</p>
      */
     @Transactional
     public void cleanupOrphanModRecords() {
         List<Mod> mods = modRepository.findAll();
         for (Mod mod : mods) {
+            if (mod.isWithdrawn()) continue;
             Path jarPath = fileStorageService.productionPath(mod.getStoredFileName(), false);
             boolean jarMissing = !Files.exists(jarPath);
             // サムネイル未設定の Mod は「欠損」ではないので、設定されている場合だけ存在を確認する
             boolean thumbnailMissing = mod.getThumbnailName() != null
                     && !Files.exists(fileStorageService.productionPath(mod.getThumbnailName(), true));
             if (jarMissing || thumbnailMissing) {
-                log.warn("実ファイルのない Mod レコードを削除します: id={} title={} jar欠損={} サムネイル欠損={}",
+                log.warn("実ファイルのない Mod を非公開にします: id={} title={} jar欠損={} サムネイル欠損={}",
                         mod.getId(), mod.getTitle(), jarMissing, thumbnailMissing);
-                modRepository.delete(mod);
+                modRepository.withdraw(mod.getId(), java.time.LocalDateTime.now(), "実ファイル欠損");
             }
         }
     }

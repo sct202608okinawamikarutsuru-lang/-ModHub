@@ -26,8 +26,9 @@
                 <td th:text="${req.decidedAt != null ? #temporals.format(req.decidedAt, 'yyyy/MM/dd HH:mm') : '-'}">-</td>
                 <td>
                     <!-- 承認済みなら公開先の MOD へ、却下なら理由を表示する -->
-                    <a th:if="${req.status.name() == 'APPROVED' and req.publishedModId != null}"
+                    <a th:if="${req.status.name() == 'APPROVED' and req.publishedModId != null and publicModIds.contains(req.publishedModId)}"
                        th:href="@{/mods/{id}(id=${req.publishedModId})}">公開ページを見る</a>
+                    <span th:if="${req.status.name() == 'APPROVED' and !publicModIds.contains(req.publishedModId)}">現在非公開</span>
                     <span th:if="${req.status.name() == 'REJECTED' and req.rejectReason != null}"
                           th:text="'却下理由: ' + ${req.rejectReason}">却下理由</span>
                 </td>

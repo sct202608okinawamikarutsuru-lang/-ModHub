@@ -32,9 +32,15 @@
     <div class="actions">
         <a th:href="@{/mods/{id}/download(id=${modItem.id})}" class="btn btn-primary">ダウンロード</a>
         <a th:if="${isOwner}" th:href="@{/mods/{id}/edit(id=${modItem.id})}" class="btn">編集する</a>
+        <a th:href="@{/mods/{id}/report(id=${modItem.id})}" class="btn">MODを通報する</a>
         <a th:href="@{/}" class="btn">一覧へ戻る</a>
     </div>
 
+    <section th:if="${isAdmin}" class="admin-zone">
+        <form th:action="@{/admin/archive/{id}/withdraw(id=${modItem.id})}" method="post">
+            <button class="btn btn-danger" type="submit" data-confirm="MODを非公開にします。DBと実ファイルは保管します。">管理者：公開停止</button>
+        </form>
+    </section>
     <section th:if="${isOwner}" class="danger-zone">
         <h2>削除申請</h2>
         <div th:if="${hasPendingRequest}" class="alert alert-info">
@@ -46,7 +52,7 @@
                 <textarea id="reason" name="reason" rows="3"></textarea>
             </div>
             <button type="submit" class="btn btn-danger"
-                    onclick="return confirm('削除申請を送信しますか? 管理者の承認後にMODが削除されます。');">削除を申請する</button>
+                    data-confirm="削除申請を送信しますか? 管理者の承認後にMODが非公開になります。">削除を申請する</button>
         </form>
     </section>
 
@@ -58,7 +64,7 @@
         <div class="actions">
             <form th:action="@{/admin/deletion-requests/{id}/approve(id=${pendingRequest.id})}" method="post">
                 <button type="submit" class="btn btn-danger"
-                        onclick="return confirm('このMODを削除します。よろしいですか?');">承認して削除する</button>
+                        data-confirm="このMODを非公開にします。よろしいですか？">承認して非公開にする</button>
             </form>
             <form th:action="@{/admin/deletion-requests/{id}/reject(id=${pendingRequest.id})}" method="post">
                 <button type="submit" class="btn">却下する</button>

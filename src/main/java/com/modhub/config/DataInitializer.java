@@ -8,70 +8,71 @@ import com.modhub.repository.McVersionRepository;
 import com.modhub.repository.UserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.CommandLineRunner;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.InitializingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
-/**
- * 初期データ投入。
- * - 管理者アカウント (username: admin / password: admin123、BCrypt でハッシュ化)
- * - MCバージョン (1.20.1 / 1.21 / 1.21.1)
- * - ローダー (Forge / Fabric / NeoForge / Quilt)
- *
- * <p>アプリケーション起動時に一度だけ実行される。いずれのデータも
- * 「存在しない場合にだけ作成する」冪等な作りにしてあるため、再起動のたびに
- * 実行されても重複登録や既存データの上書きは起きない。管理者アカウントについても、
- * 運用中に変更されたパスワードが起動のたびに初期値へ戻ってしまうことがないよう、
- * この存在チェックが重要になる。</p>
- */
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+
+/** 初期データ投入。管理者の秘密情報は環境変数で受け取り、ログに出力しない。 */
 @Configuration
 public class DataInitializer {
-
     private static final Logger log = LoggerFactory.getLogger(DataInitializer.class);
-
     public static final String ADMIN_USERNAME = "admin";
-    public static final String ADMIN_PASSWORD = "admin123";
 
-    /**
-     * 初期データ投入を行う CommandLineRunner を登録する。
-     *
-     * <p>CommandLineRunner は Spring Boot の起動完了直後に一度だけ呼ばれる仕組みで、
-     * 依存するリポジトリや PasswordEncoder はこのメソッドの引数として注入される。
-     * 実際の投入処理は返却するラムダの中に書かれている。</p>
-     *
-     * @return 起動時に初期管理者アカウント・MCバージョン・ローダーを投入するランナー
-     */
     @Bean
-    public CommandLineRunner initData(UserRepository userRepository,
-                                      McVersionRepository versionRepository,
-                                      ModLoaderRepository loaderRepository,
-                                      PasswordEncoder passwordEncoder) {
-        return args -> {
-            // 初期管理者アカウントを作成する処理。
-            // 既に同名ユーザーが存在する場合は何もしない (上記の冪等性の担保)。
-            // パスワードは平文のまま保存せず、必ず PasswordEncoder でハッシュ化してから保存する。
-            if (userRepository.findByUsername(ADMIN_USERNAME).isEmpty()) {
-                User admin = new User(ADMIN_USERNAME,
-                        passwordEncoder.encode(ADMIN_PASSWORD), "ROLE_ADMIN");
-                userRepository.save(admin);
-                log.warn("初期管理者アカウントを作成しました。username={} password={} (初回ログイン後にパスワードを変更してください)",
-                        ADMIN_USERNAME, ADMIN_PASSWORD);
+    public InitializingBean initData(UserRepository users,
+                                      McVersionRepository versions,
+                                      ModLoaderRepository loaders,
+                                      PasswordEncoder encoder, Environment environment,
+                                      @Value("${app.admin.password:}") String password,
+                                      @Value("${app.admin.reset-password:false}") boolean reset) {
+        boolean production = environment.acceptsProfiles(Profiles.of("prod"));
+        if ((production || reset || !password.isEmpty()) && !validPassword(password)) {
+            throw new IllegalStateException("MODHUB_ADMIN_PASSWORD に16文字以上・UTF-8で72バイト以下の固有のパスワードを設定してください。");
+        }
+        if (production && (environment.getProperty("spring.datasource.password", "").isBlank()
+                || environment.getProperty("spring.datasource.username", "").isBlank())) {
+            throw new IllegalStateException("本番データベースの認証情報を設定してください。");
+        }
+        return () -> {
+            User admin = users.findByUsername(ADMIN_USERNAME).orElse(null);
+            if (admin == null) {
+                // 開発時も固定の初期パスワードは禁止。未設定ならログインできないランダム値で作成。
+                users.save(new User(ADMIN_USERNAME,
+                        encoder.encode(password.isEmpty() ? UUID.randomUUID().toString() : password),
+                        "ROLE_ADMIN"));
+                if (password.isEmpty()) {
+                    log.warn("開発用管理者を作成しました。利用するには MODHUB_ADMIN_PASSWORD と MODHUB_ADMIN_RESET_PASSWORD=true を設定して再起動してください。");
+                } else {
+                    log.info("初期管理者を作成しました。");
+                }
+            } else if (!admin.isAdmin()) {
+                throw new IllegalStateException("予約済み管理者アカウントの権限を確認してください。");
+            } else if (reset) {
+                admin.setPassword(encoder.encode(password));
+                users.save(admin);
+                log.info("管理者のパスワードを更新しました。リセット用環境変数を解除してください。");
+            } else if (production && !encoder.matches(password, admin.getPassword())) {
+                // 旧版の固定パスワードを使った既存DBのまま公開されることを防ぐ。
+                throw new IllegalStateException("管理者のパスワードが設定と一致しません。公開前に非公開環境でリセットしてください。");
             }
-            // MCバージョンのマスタデータ。投稿フォームの選択肢として使うため、起動時に揃えておく。
-            // 管理者・バージョン・ローダーとも、名前で検索して未登録のものだけを追加する。
             for (String name : new String[]{"1.20.1", "1.21", "1.21.1"}) {
-                if (versionRepository.findByName(name).isEmpty()) {
-                    versionRepository.save(new McVersion(name));
-                }
+                if (versions.findByName(name).isEmpty()) versions.save(new McVersion(name));
             }
-            // Modローダーのマスタデータ。同様に未登録のものだけを追加する。
             for (String name : new String[]{"Forge", "Fabric", "NeoForge", "Quilt"}) {
-                if (loaderRepository.findByName(name).isEmpty()) {
-                    loaderRepository.save(new ModLoader(name));
-                }
+                if (loaders.findByName(name).isEmpty()) loaders.save(new ModLoader(name));
             }
-            log.info("初期データを投入しました (管理者・MCバージョン・ローダー)");
         };
+    }
+
+    static boolean validPassword(String value) {
+        return value != null && !value.isBlank() && value.length() >= 16
+                && value.getBytes(StandardCharsets.UTF_8).length <= 72;
     }
 }

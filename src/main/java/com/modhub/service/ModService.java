@@ -84,7 +84,7 @@ public class ModService {
      * @return 条件に一致する Mod のページ
      */
     public Page<Mod> findMods(String keyword, Long versionId, Long loaderId, Pageable pageable) {
-        Specification<Mod> spec = Specification.where(null);
+        Specification<Mod> spec = (root, query, cb) -> cb.isNull(root.get("withdrawnAt"));
         if (keyword != null && !keyword.isBlank()) {
             // LIKE のワイルドカード % で前後を囲み部分一致にする。前後の空白は除去する
             String kw = "%" + keyword.trim().toLowerCase() + "%";
@@ -103,7 +103,11 @@ public class ModService {
     }
 
     public Optional<Mod> findById(Long id) {
-        return modRepository.findById(id);
+        return modRepository.findByIdAndWithdrawnAtIsNull(id);
+    }
+
+    public boolean isPublicThumbnail(String name) {
+        return modRepository.existsByThumbnailNameAndWithdrawnAtIsNull(name);
     }
 
     public List<McVersion> findAllVersions() {
@@ -160,8 +164,11 @@ public class ModService {
 
         // 4. 一時ディレクトリへ保存 (トランザクションの外)
         fileStorageService.saveTemp(jarFile, storedJarName, false);
-        if (storedThumbnailName != null) {
-            fileStorageService.saveTemp(thumbnailFile, storedThumbnailName, true);
+        try {
+            if (storedThumbnailName != null) fileStorageService.saveTemp(thumbnailFile, storedThumbnailName, true);
+        } catch (IOException | RuntimeException ex) {
+            fileStorageService.deleteTemp(storedJarName);
+            throw ex;
         }
 
         // 5. DB保存 (短いトランザクション)
@@ -218,12 +225,18 @@ public class ModService {
      * ファイル移動に失敗した場合は DB の内容を元に戻し、一時ファイルを削除する。
      */
     public Mod updateMod(Long modId, ModForm form, MultipartFile jarFile, MultipartFile thumbnailFile, User owner) throws IOException {
-        Mod mod = modRepository.findById(modId)
+        Mod mod = modRepository.findByIdAndWithdrawnAtIsNull(modId)
                 .orElseThrow(() -> new IllegalArgumentException("指定されたMODが見つかりません。"));
         requireOwner(mod, owner);
 
         boolean replaceJar = jarFile != null && !jarFile.isEmpty();
         boolean replaceThumbnail = thumbnailFile != null && !thumbnailFile.isEmpty();
+        if (!owner.isAdmin() && (replaceJar || replaceThumbnail)) {
+            throw new IllegalArgumentException("公開済みファイルの差し替えには新しいアップロード申請が必要です。");
+        }
+        if ((replaceJar || replaceThumbnail) && !rateLimiterService.tryAcquire(owner.getUsername())) {
+            throw new IllegalArgumentException("投稿・差し替えは1時間に10件までです。");
+        }
         if (replaceJar) {
             validateJarFile(jarFile);
         }
@@ -247,7 +260,12 @@ public class ModService {
         }
         if (replaceThumbnail) {
             newThumbnailName = fileStorageService.generateStoredName(thumbnailFile.getOriginalFilename());
-            fileStorageService.saveTemp(thumbnailFile, newThumbnailName, true);
+            try {
+                fileStorageService.saveTemp(thumbnailFile, newThumbnailName, true);
+            } catch (IOException | RuntimeException ex) {
+                fileStorageService.deleteTemp(newJarName);
+                throw ex;
+            }
         }
 
         // 差し替え前の値を保持 (移動失敗時の復旧用)
@@ -327,7 +345,7 @@ public class ModService {
 
     /** 削除申請を作成する (status = PENDING)。本人のMODのみ申請できる。 */
     public DeletionRequest requestDeletion(Long modId, String reason, User user) {
-        Mod mod = modRepository.findById(modId)
+        Mod mod = modRepository.findByIdAndWithdrawnAtIsNull(modId)
                 .orElseThrow(() -> new IllegalArgumentException("指定されたMODが見つかりません。"));
         requireOwner(mod, user);
         if (deletionRequestRepository.existsByModAndStatus(mod, DeletionStatus.PENDING)) {
@@ -351,7 +369,7 @@ public class ModService {
      * @throws SecurityException 所有者でない場合、または所有者情報が欠けている場合
      */
     public void requireOwner(Mod mod, User user) {
-        if (mod.getUser() == null || user == null || !mod.getUser().getId().equals(user.getId())) {
+        if (mod.isWithdrawn() || mod.getUser() == null || user == null || !mod.getUser().getId().equals(user.getId())) {
             throw new SecurityException("自分のMODのみ操作できます。");
         }
     }
@@ -376,8 +394,8 @@ public class ModService {
 
     void validateThumbnailFile(MultipartFile file) {
         String ext = FileStorageService.extensionOf(file.getOriginalFilename());
-        if (!".png".equals(ext) && !".jpg".equals(ext) && !".jpeg".equals(ext) && !".webp".equals(ext)) {
-            throw new IllegalArgumentException("サムネイルは .png / .jpg / .webp 形式のみアップロードできます。");
+        if (!".png".equals(ext) && !".jpg".equals(ext) && !".jpeg".equals(ext)) {
+            throw new IllegalArgumentException("サムネイルは .png / .jpg 形式のみアップロードできます。");
         }
         if (file.getSize() > MAX_THUMBNAIL_SIZE) {
             throw new IllegalArgumentException("サムネイルは最大5MBまでです。");

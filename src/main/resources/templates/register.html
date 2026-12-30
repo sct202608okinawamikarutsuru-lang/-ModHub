@@ -8,17 +8,17 @@
     <form th:action="@{/register}" th:object="${registerForm}" method="post" class="form">
         <div class="form-group">
             <label for="username">ユーザー名</label>
-            <input type="text" id="username" th:field="*{username}">
+            <input type="text" id="username" required minlength="3" maxlength="50" autocomplete="username" th:field="*{username}">
             <p class="field-error" th:if="${#fields.hasErrors('username')}" th:errors="*{username}"></p>
         </div>
         <div class="form-group">
-            <label for="password">パスワード (8文字以上)</label>
-            <input type="password" id="password" th:field="*{password}">
+            <label for="password">パスワード (12文字以上)</label>
+            <input type="password" id="password" name="password" required minlength="12" maxlength="72" autocomplete="new-password">
             <p class="field-error" th:if="${#fields.hasErrors('password')}" th:errors="*{password}"></p>
         </div>
         <div class="form-group">
             <label for="passwordConfirm">パスワード (確認)</label>
-            <input type="password" id="passwordConfirm" th:field="*{passwordConfirm}">
+            <input type="password" id="passwordConfirm" name="passwordConfirm" required maxlength="72" autocomplete="new-password">
             <p class="field-error" th:if="${#fields.hasErrors('passwordConfirm')}" th:errors="*{passwordConfirm}"></p>
         </div>
         <button type="submit" class="btn btn-primary">登録する</button>

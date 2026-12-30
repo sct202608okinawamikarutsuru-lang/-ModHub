@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="ja" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head('通報管理')}"></head>
+<body>
+<header th:replace="~{fragments :: header}"></header>
+<main class="container narrow">
+    <h1>通報管理</h1>
+    <div th:if="${message}" class="alert alert-info" th:text="${message}"></div>
+    <div th:if="${error}" class="alert alert-error" th:text="${error}"></div>
+    <div class="actions">
+        <a th:href="@{/admin/reports}" class="btn">未対応</a>
+        <a th:href="@{/admin/reports(handled=true)}" class="btn">対応済み</a>
+        <a th:href="@{/admin}" class="btn">管理画面へ</a>
+    </div>
+    <p th:if="${reports.empty}">通報はありません。</p>
+    <section th:each="report : ${reports.content}" class="admin-zone">
+        <h2 th:text="${report.modTitle}"></h2>
+        <p><a th:href="@{/mods/{id}(id=${report.modId})}">対象MOD</a> — <span th:text="${report.category}"></span></p>
+        <p th:text="${report.details}"></p>
+        <p><strong>連絡先（非公開）:</strong> <span th:text="${report.contact}"></span></p>
+        <p th:text="${report.createdAt}"></p>
+        <p class="hint">内容を確認してから対応してください。通報だけで自動的に非公開になることはありません。</p>
+        <div th:unless="${handled}" class="actions">
+            <form th:action="@{/admin/reports/{id}/handle(id=${report.id})}" method="post">
+                <button class="btn" type="submit">対応済みにする</button>
+            </form>
+            <form th:action="@{/admin/reports/{id}/handle(id=${report.id})}" method="post">
+                <input type="hidden" name="removeMod" value="true">
+                <button class="btn btn-danger" type="submit" data-confirm="対象MODを非公開にします。DBとファイルは保管します。よろしいですか？">非公開にして対応済みにする</button>
+            </form>
+        </div>
+        <form th:if="${handled}" th:action="@{/admin/reports/{id}/delete(id=${report.id})}" method="post">
+            <button class="btn" type="submit" data-confirm="対応記録を削除しますか？">記録を削除</button>
+        </form>
+    </section>
+    <div class="actions">
+        <a th:if="${reports.hasPrevious()}" th:href="@{/admin/reports(handled=${handled},page=${reports.number - 1})}" class="btn">前へ</a>
+        <a th:if="${reports.hasNext()}" th:href="@{/admin/reports(handled=${handled},page=${reports.number + 1})}" class="btn">次へ</a>
+    </div>
+</main>
+<footer th:replace="~{fragments :: footer}"></footer>
+</body></html>

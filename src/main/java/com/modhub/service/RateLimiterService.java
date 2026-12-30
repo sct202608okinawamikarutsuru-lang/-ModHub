@@ -27,6 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class RateLimiterService {
 
     private final int maxPerHour;
+    private Instant lastSweep = Instant.EPOCH;
     private final Map<String, Deque<Instant>> attempts = new ConcurrentHashMap<>();
 
     public RateLimiterService(@Value("${app.upload.rate-limit-per-hour:10}") int maxPerHour) {
@@ -50,8 +51,14 @@ public class RateLimiterService {
      * @return 直近1時間の許可件数が上限未満なら true (この呼び出しも1件として記録する)
      */
     public synchronized boolean tryAcquire(String username) {
+        Instant now = Instant.now();
+        Instant oneHourAgo = now.minusSeconds(3600);
+        if (lastSweep.plusSeconds(60).isBefore(now)) {
+            attempts.values().removeIf(q -> q.isEmpty() || q.peekLast().isBefore(oneHourAgo));
+            lastSweep = now;
+        }
+        if (!attempts.containsKey(username) && attempts.size() >= 20_000) return false;
         Deque<Instant> times = attempts.computeIfAbsent(username, k -> new ArrayDeque<>());
-        Instant oneHourAgo = Instant.now().minusSeconds(3600);
         // キューは時刻の昇順に積まれているため、先頭から1時間より古いものだけ捨てればよい
         while (!times.isEmpty() && times.peekFirst().isBefore(oneHourAgo)) {
             times.pollFirst();

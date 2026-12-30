@@ -5,6 +5,7 @@
 <header th:replace="~{fragments :: header}"></header>
 <main class="container">
     <h1>管理者ダッシュボード</h1>
+    <div class="actions"><a th:href="@{/admin/reports}" class="btn">通報管理</a><a th:href="@{/admin/archive}" class="btn">非公開MOD</a></div>
 
     <div th:if="${message}" class="alert alert-info" th:text="${message}"></div>
     <div th:if="${error}" class="alert alert-error" th:text="${error}"></div>
@@ -72,7 +73,7 @@
                     <td>
                         <form th:action="@{/admin/deletion-requests/{id}/approve(id=${req.id})}" method="post" class="inline-form">
                             <button type="submit" class="btn btn-small btn-danger"
-                                    onclick="return confirm('このMODを削除します。よろしいですか?');">承認</button>
+                                    data-confirm="このMODを非公開にします。DBと実ファイルは保管します。よろしいですか？">承認</button>
                         </form>
                         <form th:action="@{/admin/deletion-requests/{id}/reject(id=${req.id})}" method="post" class="inline-form">
                             <button type="submit" class="btn btn-small">却下</button>

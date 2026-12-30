@@ -97,6 +97,17 @@ public class Mod {
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
+    /** null の場合のみ公開。既存DBへの追加時は既存行もnullになる。 */
+    @Column(name = "withdrawn_at", updatable = false)
+    private LocalDateTime withdrawnAt;
+
+    @Column(name = "withdrawn_reason", length = 100, updatable = false)
+    private String withdrawnReason;
+
+    public LocalDateTime getWithdrawnAt() { return withdrawnAt; }
+    public String getWithdrawnReason() { return withdrawnReason; }
+    public boolean isWithdrawn() { return withdrawnAt != null; }
+
     public Mod() {
     }
 

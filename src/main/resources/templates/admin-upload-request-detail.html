@@ -35,7 +35,7 @@
         </p>
         <form th:action="@{/admin/upload-requests/{id}/approve(id=${uploadRequest.id})}" method="post" class="form">
             <button type="submit" class="btn btn-primary"
-                    onclick="return confirm('この申請を承認し、MODを公開します。よろしいですか?');">承認して公開する</button>
+                    data-confirm="この申請を承認し、MODを公開します。よろしいですか?">承認して公開する</button>
         </form>
         <form th:action="@{/admin/upload-requests/{id}/reject(id=${uploadRequest.id})}" method="post" class="form">
             <div class="form-group">
@@ -43,7 +43,7 @@
                 <textarea id="reason" name="reason" rows="3"></textarea>
             </div>
             <button type="submit" class="btn btn-danger"
-                    onclick="return confirm('この申請を却下します。提出ファイルは削除されます。よろしいですか?');">却下する</button>
+                    data-confirm="この申請を却下します。提出ファイルは削除されます。よろしいですか?">却下する</button>
         </form>
     </div>
 

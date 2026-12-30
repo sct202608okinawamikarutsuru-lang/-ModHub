@@ -2,6 +2,7 @@ package com.modhub.dto;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.Pattern;
 
 /**
  * 新規ユーザー登録フォームの入力値を受ける DTO。
@@ -16,11 +17,12 @@ public class RegisterForm {
     /** ユーザー名。必須で、3〜50 文字。重複可否はコントローラで別途確認する。 */
     @NotBlank(message = "ユーザー名は必須です")
     @Size(min = 3, max = 50, message = "ユーザー名は3〜50文字で入力してください")
+    @Pattern(regexp = "[a-zA-Z0-9_-]+", message = "ユーザー名は英数字、ハイフン、アンダースコアのみ使用できます")
     private String username;
 
-    /** パスワード。必須で、最低 8 文字（上限 100 文字）。保存時はハッシュ化される。 */
+    /** パスワード。必須で、最低 12 文字（UTF-8 で72バイト以下）。保存時はハッシュ化される。 */
     @NotBlank(message = "パスワードは必須です")
-    @Size(min = 8, max = 100, message = "パスワードは8文字以上で入力してください")
+    @Size(min = 12, max = 72, message = "パスワードは12〜72文字で入力してください")
     private String password;
 
     /**
@@ -28,6 +30,7 @@ public class RegisterForm {
      * password 本体との一致確認はコントローラ側で行う。
      */
     @NotBlank(message = "パスワード（確認）は必須です")
+    @Size(max = 72)
     private String passwordConfirm;
 
     public String getUsername() {

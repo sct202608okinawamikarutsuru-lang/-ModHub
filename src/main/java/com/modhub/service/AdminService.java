@@ -13,8 +13,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+
+
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -27,9 +27,7 @@ import java.util.List;
  *   <li>MOD削除申請の一覧取得・承認・却下</li>
  *   <li>マスタデータ (Minecraftバージョン / Modローダー) の追加</li>
  * </ul>
- * <p>特に削除承認は「DBの削除」と「実ファイルの削除」を伴うため、
- * トランザクションのコミット成否とファイル削除のタイミングを
- * 厳密に切り分けている (詳細は {@link #approveDeletion(Long)} を参照)。</p>
+ * <p>削除承認はMODを論理削除し、DBと実ファイルは履歴として保管する。</p>
  */
 @Service
 public class AdminService {
@@ -69,54 +67,21 @@ public class AdminService {
         return deletionRequestRepository.findAll();
     }
 
-    /**
-     * 削除申請を承認する (設計書 4.2)。
-     * 1. 申請の status を APPROVED に更新する
-     * 2. Mod とその削除申請を一緒に削除する (ON DELETE CASCADE)
-     * 3. コミット成功後に .jar とサムネイルの実ファイルを削除する
-     *    (失敗時はログを残し、夜間バッチで回収する)
-     */
+    /** 削除申請を承認し、MODを論理削除する。ファイルと申請履歴は保管する。 */
     @Transactional
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
     public void approveDeletion(Long requestId) {
         DeletionRequest request = deletionRequestRepository.findById(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("指定された削除申請が見つかりません。"));
         if (request.getStatus() != DeletionStatus.PENDING) {
-            throw new IllegalStateException("この削除申請は既に処理済みです。");
+            throw new IllegalStateException("この申請は既に処理済みです。");
         }
-        Mod mod = request.getMod();
-        String storedJarName = mod.getStoredFileName();
-        String storedThumbnailName = mod.getThumbnailName();
-        Long modId = mod.getId();
-
+        Long modId = request.getMod().getId();
         request.setStatus(DeletionStatus.APPROVED);
         request.setDecidedAt(LocalDateTime.now());
-        deletionRequestRepository.save(request);
-        // Mod の削除に伴い、ON DELETE CASCADE で削除申請も一緒に削除される。
-        // なおファイル名・Mod ID は削除前にローカル変数へ退避済み:
-        // 削除後はエンティティ経由で安全に辿れなくなるため、コミット後の
-        // ファイル削除では退避した値だけを使う。
-        modRepository.delete(mod);
-        // flush で削除SQLをこの場で発行し、CASCADE の成否をトランザクション内に確定させる
-        modRepository.flush();
-        log.info("削除申請を承認しました: requestId={} modId={} title={}", requestId, modId, mod.getTitle());
-
-        // コミット成功後に実ファイルを削除する (設計書 4.2)。
-        // トランザクションがロールバックした場合はファイル削除を行わない。
-        // 削除に失敗したファイルは夜間バッチで回収する。
-        Runnable deleteFiles = () -> {
-            fileStorageService.deleteProduction(storedJarName, false);
-            fileStorageService.deleteProduction(storedThumbnailName, true);
-        };
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    deleteFiles.run();
-                }
-            });
-        } else {
-            deleteFiles.run();
-        }
+        deletionRequestRepository.saveAndFlush(request);
+        modRepository.withdraw(modId, LocalDateTime.now(), "投稿者による削除申請");
+        log.info("削除申請を承認しMODを非公開にしました: requestId={} modId={}", requestId, modId);
     }
 
     /**

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html xmlns:th="http://www.thymeleaf.org">
+<html xmlns:th="http://www.thymeleaf.org" xmlns:sec="http://www.thymeleaf.org/extras/spring-security">
 <head th:replace="~{fragments :: head(${editMode} ? 'MODを編集' : 'MODを投稿')}"></head>
 <body>
 <header th:replace="~{fragments :: header}"></header>
@@ -35,17 +35,19 @@
                 <option th:each="l : ${loaders}" th:value="${l.id}" th:text="${l.name}"></option>
             </select>
         </div>
-        <div class="form-group">
+        <p sec:authorize="!hasRole('ADMIN')" class="hint">ファイルの差し替えは新規アップロード申請から行ってください。</p>
+        <div class="form-group" sec:authorize="hasRole('ADMIN')">
             <label for="jarFile">MODファイル (.jar、最大50MB) <span th:unless="${editMode}">*</span></label>
             <input type="file" id="jarFile" name="jarFile" accept=".jar" th:required="${!editMode}">
             <p class="hint" th:if="${editMode}">ファイルを選択しない場合は現在のファイルが維持されます。</p>
             <p class="hint" th:if="${editMode and modItem != null}">現在のファイル: <span th:text="${modItem.fileName}"></span></p>
         </div>
-        <div class="form-group">
-            <label for="thumbnailFile">サムネイル (.png / .jpg / .webp、最大5MB)</label>
-            <input type="file" id="thumbnailFile" name="thumbnailFile" accept=".png,.jpg,.jpeg,.webp">
+        <div class="form-group" sec:authorize="hasRole('ADMIN')">
+            <label for="thumbnailFile">サムネイル (.png / .jpg、最大5MB)</label>
+            <input type="file" id="thumbnailFile" name="thumbnailFile" accept=".png,.jpg,.jpeg">
             <p class="hint" th:if="${editMode}">選択しない場合は現在のサムネイルが維持されます。</p>
         </div>
+        <div class="form-group" sec:authorize="hasRole('ADMIN')"><label><input type="checkbox" name="rightsConfirmed" value="true" th:required="${!editMode}"> ファイルの配布権限を有し、<a th:href="@{/guidelines}" target="_blank" rel="noopener">利用ガイドライン</a>を確認しました。</label></div>
         <button type="submit" class="btn btn-primary" th:text="${editMode} ? '更新する' : '投稿する'">投稿する</button>
         <a th:href="${editMode} ? @{/mods/{id}(id=${modItem.id})} : @{/}" class="btn">キャンセル</a>
     </form>

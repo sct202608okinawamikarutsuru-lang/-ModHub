@@ -4,6 +4,9 @@ import com.modhub.dto.RegisterForm;
 import com.modhub.model.User;
 import com.modhub.repository.UserRepository;
 import jakarta.validation.Valid;
+import java.nio.charset.StandardCharsets;
+import java.util.Objects;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -77,22 +80,35 @@ public class AuthController {
      * @return エラー時は "register"、成功時はログイン画面へのリダイレクト
      */
     @PostMapping("/register")
-    public String register(@Valid @ModelAttribute("registerForm") RegisterForm form,
+    public synchronized String register(@Valid @ModelAttribute("registerForm") RegisterForm form,
                            BindingResult bindingResult, Model model) {
         // 確認用パスワードとの一致はフィールド単体の制約では表せないため、ここで照合する
-        if (!form.getPassword().equals(form.getPasswordConfirm())) {
+        if (!Objects.equals(form.getPassword(), form.getPasswordConfirm())) {
             bindingResult.rejectValue("passwordConfirm", "mismatch", "パスワードが一致しません。");
         }
         // ユーザー名の重複は DB の状態に依存するため、リポジトリで存在確認する
-        if (userRepository.existsByUsername(form.getUsername())) {
+        if (form.getUsername() != null && ("admin".equalsIgnoreCase(form.getUsername())
+                || userRepository.existsByUsername(form.getUsername()))) {
             bindingResult.rejectValue("username", "duplicate", "そのユーザー名は既に使われています。");
+        }
+        if (form.getPassword() != null && form.getPassword().getBytes(StandardCharsets.UTF_8).length > 72) {
+            bindingResult.rejectValue("password", "tooLong", "パスワードはUTF-8で72バイト以下にしてください。");
         }
         if (bindingResult.hasErrors()) {
             return "register";
         }
+        if (userRepository.count() >= 10_000) {
+            bindingResult.rejectValue("username", "capacity", "現在新規登録の受付上限に達しています。");
+            return "register";
+        }
         User user = new User(form.getUsername(),
                 passwordEncoder.encode(form.getPassword()), "ROLE_USER");
-        userRepository.save(user);
+        try {
+            userRepository.save(user);
+        } catch (DataIntegrityViolationException e) {
+            bindingResult.rejectValue("username", "duplicate", "そのユーザー名は使用できません。");
+            return "register";
+        }
         return "redirect:/login?registered";
     }
 }

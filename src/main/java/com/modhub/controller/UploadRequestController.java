@@ -77,9 +77,11 @@ public class UploadRequestController {
     public String submit(@Valid @ModelAttribute("modForm") ModForm form,
                          BindingResult bindingResult,
                          @RequestParam("jarFile") MultipartFile jarFile,
+                         @RequestParam(defaultValue = "false") boolean rightsConfirmed,
                          @RequestParam(value = "thumbnailFile", required = false) MultipartFile thumbnailFile,
                          Authentication authentication, Model model,
                          RedirectAttributes redirectAttributes) {
+        if (!rightsConfirmed) bindingResult.reject("rights.required", "配布権限と利用ガイドラインを確認してください。");
         if (jarFile == null || jarFile.isEmpty()) {
             bindingResult.rejectValue("title", "jar.required", "MODファイル (.jar) を選択してください。");
         }
@@ -110,7 +112,9 @@ public class UploadRequestController {
     /** 自分の申請履歴を表示する（審査中／承認済み／却下の状態と、却下理由・公開先リンクを含む）。 */
     @GetMapping("/upload-requests")
     public String myRequests(Model model, Authentication authentication) {
-        model.addAttribute("requests", uploadRequestService.findMyRequests(currentUser(authentication)));
+        var requests = uploadRequestService.findMyRequests(currentUser(authentication));
+        model.addAttribute("requests", requests);
+        model.addAttribute("publicModIds", uploadRequestService.publicModIds(requests));
         return "my-upload-requests";
     }
 }

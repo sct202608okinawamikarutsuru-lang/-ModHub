@@ -2,3 +2,9 @@ target/
 data/
 uploads/
 *.log
+
+.env
+.env.*
+backups/
+*.sql.gz
+*.sql

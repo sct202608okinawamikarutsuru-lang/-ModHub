@@ -17,6 +17,9 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.util.UUID;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 /**
  * ファイル保存を担当するサービス。
@@ -40,9 +43,22 @@ public class FileStorageService {
     private final Path pendingDir;
     private final Path modsDir;
     private final Path thumbnailsDir;
+    private final long maxBytes;
+    private final long minFreeBytes;
+    private final boolean scanRequired;
+    private final String scanner;
 
-    public FileStorageService(@Value("${app.storage.dir:./uploads}") String storageDir) {
-        this.baseDir = Path.of(storageDir);
+    public FileStorageService(@Value("${app.storage.dir:./uploads}") String storageDir,
+                              @Value("${app.storage.max-bytes:536870912}") long maxBytes,
+                              @Value("${app.storage.min-free-bytes:104857600}") long minFreeBytes,
+                              @Value("${app.upload.scan-required:false}") boolean scanRequired,
+                              @Value("${app.upload.scanner:}") String scanner) {
+        if (maxBytes <= 0 || minFreeBytes < 0) throw new IllegalArgumentException("ストレージ容量設定が不正です。");
+        this.maxBytes = maxBytes;
+        this.minFreeBytes = minFreeBytes;
+        this.scanRequired = scanRequired;
+        this.scanner = scanner;
+        this.baseDir = Path.of(storageDir).toAbsolutePath().normalize();
         this.tmpDir = baseDir.resolve("tmp");
         this.pendingDir = baseDir.resolve("pending");
         this.modsDir = baseDir.resolve("mods");
@@ -69,7 +85,7 @@ public class FileStorageService {
             return "";
         }
         int dot = filename.lastIndexOf('.');
-        return dot >= 0 ? filename.substring(dot).toLowerCase() : "";
+        return dot >= 0 ? filename.substring(dot).toLowerCase(Locale.ROOT) : "";
     }
 
     /**
@@ -98,7 +114,7 @@ public class FileStorageService {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             // DigestInputStream で読みながら逐次ハッシュ化し、ファイル全体をメモリに載せない
             try (InputStream in = new DigestInputStream(file.getInputStream(), digest)) {
-                in.readAllBytes();
+                in.transferTo(java.io.OutputStream.nullOutputStream());
             }
             return HexFormat.of().formatHex(digest.digest());
         } catch (NoSuchAlgorithmException e) {
@@ -120,11 +136,7 @@ public class FileStorageService {
      * @throws IOException 書き込みに失敗した場合 (呼び出し側で一時ファイルの後始末を行う)
      */
     public void saveTemp(MultipartFile file, String storedName, boolean thumbnail) throws IOException {
-        Path target = tmpDir.resolve(storedName);
-        try (InputStream in = file.getInputStream()) {
-            Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
-        }
-        log.debug("一時保存: {} ({} bytes)", target, file.getSize());
+        saveChecked(file, safePath(tmpDir, storedName));
     }
 
     /**
@@ -138,7 +150,7 @@ public class FileStorageService {
      * @throws IOException 移動に失敗した場合
      */
     public void moveTempToProduction(String storedName, boolean thumbnail) throws IOException {
-        Path source = tmpDir.resolve(storedName);
+        Path source = safePath(tmpDir, storedName);
         Path target = productionPath(storedName, thumbnail);
         Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         log.debug("本番へ移動: {} -> {}", source, target);
@@ -171,7 +183,7 @@ public class FileStorageService {
             return;
         }
         try {
-            Files.deleteIfExists(tmpDir.resolve(storedName));
+            Files.deleteIfExists(safePath(tmpDir, storedName));
         } catch (IOException e) {
             log.warn("一時ファイルの削除に失敗しました: {}", storedName, e);
         }
@@ -192,11 +204,7 @@ public class FileStorageService {
      * @throws IOException 書き込みに失敗した場合 (呼び出し側で後始末を行う)
      */
     public void savePending(MultipartFile file, String storedName) throws IOException {
-        Path target = pendingDir.resolve(storedName);
-        try (InputStream in = file.getInputStream()) {
-            Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
-        }
-        log.debug("審査待ちへ保存: {} ({} bytes)", target, file.getSize());
+        saveChecked(file, safePath(pendingDir, storedName));
     }
 
     /**
@@ -209,7 +217,7 @@ public class FileStorageService {
      * @throws IOException 移動に失敗した場合
      */
     public void movePendingToProduction(String storedName, boolean thumbnail) throws IOException {
-        Path source = pendingDir.resolve(storedName);
+        Path source = safePath(pendingDir, storedName);
         Path target = productionPath(storedName, thumbnail);
         Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         log.debug("審査待ちから本番へ移動: {} -> {}", source, target);
@@ -227,7 +235,7 @@ public class FileStorageService {
             return;
         }
         try {
-            Files.deleteIfExists(pendingDir.resolve(storedName));
+            Files.deleteIfExists(safePath(pendingDir, storedName));
         } catch (IOException e) {
             log.warn("審査待ちファイルの削除に失敗しました (夜間バッチで回収します): {}", storedName, e);
         }
@@ -235,7 +243,7 @@ public class FileStorageService {
 
     /** 審査待ちファイルのパスを返す (管理者の内容確認ダウンロード用)。 */
     public Path pendingPath(String storedName) {
-        return pendingDir.resolve(storedName);
+        return safePath(pendingDir, storedName);
     }
 
     public Path getPendingDir() {
@@ -244,7 +252,7 @@ public class FileStorageService {
 
     /** 本番ファイルのパスを返す。 */
     public Path productionPath(String storedName, boolean thumbnail) {
-        return (thumbnail ? thumbnailsDir : modsDir).resolve(storedName);
+        return safePath(thumbnail ? thumbnailsDir : modsDir, storedName);
     }
 
     public Path getModsDir() {
@@ -253,6 +261,89 @@ public class FileStorageService {
 
     public Path getThumbnailsDir() {
         return thumbnailsDir;
+    }
+
+    /** 同一プロセスの書込みを直列化し、実ファイルの総容量を制限する。 */
+    private synchronized void saveChecked(MultipartFile file, Path target) throws IOException {
+        long used = 0;
+        try (Stream<Path> paths = Files.walk(baseDir)) {
+            for (Path p : (Iterable<Path>) paths::iterator) {
+                if (Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    used = Math.addExact(used, Files.size(p));
+                }
+            }
+        }
+        long available = Files.getFileStore(baseDir).getUsableSpace();
+        if (file.getSize() <= 0 || file.getSize() > maxBytes - used
+                || available < minFreeBytes || file.getSize() > available - minFreeBytes) {
+            throw new IllegalArgumentException("保存容量の上限に達しました。管理者にお問い合わせください。");
+        }
+        boolean created = false;
+        boolean complete = false;
+        try {
+            Files.createFile(target);
+            created = true;
+            try (InputStream in = file.getInputStream();
+                 var out = Files.newOutputStream(target)) {
+                byte[] buffer = new byte[8192];
+                long size = 0;
+                int n;
+                while ((n = in.read(buffer)) != -1) {
+                    size += n;
+                    if (size > file.getSize()) throw new IOException("ファイルサイズが不正です。");
+                    out.write(buffer, 0, n);
+                }
+                if (size != file.getSize()) throw new IOException("ファイルサイズが不正です。");
+            }
+            validateStoredFile(target);
+            complete = true;
+        } finally {
+            if (created && !complete) Files.deleteIfExists(target);
+        }
+    }
+
+    /** 申請時および承認直前に呼び出す。スキャナが利用できない本番では公開しない。 */
+    public void validateStoredFile(Path file) throws IOException {
+        if (!Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("ファイルが見つかりません。");
+        }
+        UploadContentValidator.validate(file, extensionOf(file.getFileName().toString()));
+        if (scanner.isBlank()) {
+            if (scanRequired) throw new IllegalArgumentException("現在ファイル検査が利用できないため、アップロードを停止しています。");
+            return;
+        }
+        Process process;
+        try {
+            // 管理者が設定した絶対パスの実行ファイルのみ。シェルを介さず、ファイル名を別引数で渡す。
+            Path executable = Path.of(scanner);
+            if (!executable.isAbsolute()) throw new IOException("invalid scanner path");
+            process = new ProcessBuilder(executable.toString(), file.toAbsolutePath().toString())
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        } catch (IOException ex) {
+            log.warn("ファイル検査を起動できません。");
+            throw new IllegalArgumentException("現在ファイル検査が利用できません。");
+        }
+        try {
+            if (!process.waitFor(60, TimeUnit.SECONDS) || process.exitValue() != 0) {
+                throw new IllegalArgumentException("ファイル検査で安全性を確認できませんでした。");
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IOException("ファイル検査が中断されました。");
+        } finally {
+            if (process.isAlive()) process.destroyForcibly();
+        }
+    }
+
+    private static Path safePath(Path directory, String name) {
+        if (name == null || name.isBlank() || name.equals(".") || name.equals("..")
+                || name.contains("/") || name.contains("\\") || name.contains(":")) {
+            throw new IllegalArgumentException("不正なファイル名です。");
+        }
+        Path path = directory.resolve(name).normalize();
+        if (!directory.equals(path.getParent())) throw new IllegalArgumentException("不正なファイル名です。");
+        return path;
     }
 
     public Path getTmpDir() {

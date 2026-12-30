@@ -7,6 +7,8 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import com.modhub.security.PublicRateLimitFilter;
 
 /**
  * Spring Security 設定。
@@ -47,12 +49,17 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
+                .addFilterBefore(new PublicRateLimitFilter(), UsernamePasswordAuthenticationFilter.class)
+                .headers(headers -> headers
+                        .contentSecurityPolicy(csp -> csp.policyDirectives("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"))
+                        .referrerPolicy(referrer -> referrer.policy(org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN)))
                 .authorizeHttpRequests(auth -> auth
                         // 一覧・詳細・ダウンロードなど、未ログインでも使える公開ページと静的リソース。
                         // ログイン/登録ページとエラーページもここに含めないと、未ログイン時に到達できない。
+                        .requestMatchers("/mods/new").authenticated()
                         .requestMatchers("/", "/mods", "/mods/{id}", "/mods/{id}/download",
                                 "/thumbnails/{filename}", "/login", "/register",
-                                "/css/**", "/images/**", "/error").permitAll()
+                                "/css/**", "/js/**", "/images/**", "/error", "/403", "/mods/{id}/report", "/guidelines").permitAll()
                         // 管理者画面は ROLE_ADMIN を持つユーザーのみ (hasRole は接頭辞 ROLE_ を補う)
                         .requestMatchers("/admin/**").hasRole("ADMIN")
                         // 上記に列挙されなかった URL はすべてログイン必須にする (デフォルト拒否寄りの方針)

@@ -12,8 +12,6 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import org.hibernate.annotations.CreationTimestamp;
-import org.hibernate.annotations.OnDelete;
-import org.hibernate.annotations.OnDeleteAction;
 
 import java.time.LocalDateTime;
 
@@ -32,12 +30,9 @@ public class DeletionRequest {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    /**
-     * ON DELETE CASCADE: Mod 削除時にその削除申請も一緒に削除される (設計書 2 章)。
-     */
+    /** 対象MOD。論理削除後も申請履歴を保持する。 */
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "mod_id", nullable = false)
-    @OnDelete(action = OnDeleteAction.CASCADE)
     private Mod mod;
 
     /** 申請を行ったユーザー。 */

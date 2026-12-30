@@ -106,7 +106,7 @@ class FileCleanupSchedulerTests {
      * あえて実ファイルを作らずにレコードだけを用意して再現している。
      */
     @Test
-    void modRecordWithoutRealFileIsDeleted() {
+    void modRecordWithoutRealFileIsWithdrawn() {
         User user = userRepository.findByUsername("admin").orElseThrow();
         McVersion version = versionRepository.findAll().get(0);
         ModLoader loader = loaderRepository.findAll().get(0);
@@ -125,6 +125,6 @@ class FileCleanupSchedulerTests {
 
         scheduler.cleanupOrphanModRecords();
 
-        assertFalse(modRepository.findById(id).isPresent(), "実ファイルのないレコードは削除されること");
+        assertTrue(modRepository.findById(id).orElseThrow().isWithdrawn(), "実ファイルのないMODはレコードを保持して非公開にすること");
     }
 }

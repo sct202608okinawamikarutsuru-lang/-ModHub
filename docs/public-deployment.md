@@ -78,7 +78,7 @@ bash scripts/backup.sh --app-stopped
 
 ## 7. 公開判定チェックリスト
 
-- [ ] 本番依存ライブラリの脆弱性情報を確認し、CIのテストが全件成功
+- [ ] Spring Boot 3.3.5 は古い系列のため、OSSサポート中の4.x等への移行（Spring Security / Thymeleaf連携を含む）と脆弱性確認を行い、CIのテストが全件成功。3.5.xもOSSサポート終了済み。[公式リリース情報](https://spring.io/blog/2026/06/25/spring-boot-3-5-16-available-now/) を参照。
 - [ ] MySQLで旧データ移行と管理者パスワードの更新、バックアップからの復元を確認
 - [ ] 永続ディスク・容量制限・プロキシ経由のIP判定・TLS・Cookieを確認
 - [ ] ウイルス検査プログラムの正常/異常系、上限超過、署名更新、旧ファイル検査を実施
